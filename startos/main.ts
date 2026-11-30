@@ -13,10 +13,13 @@ import {
   ensureApiKey,
   existingApiKeyIds,
   FILEBROWSER_MOUNTPOINT,
+  followRenamedVolumes,
   getPostgresEnv,
   immichApi,
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
+  SharedVolume,
+  sharedVolumePath,
   withAdminApiKey,
   withDependentKeyLock,
 } from './utils'
@@ -108,12 +111,32 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const subs = await createCoreSubs(effects, serverMounts)
   const { postgresSub, serverSub } = subs
 
-  return (
-    buildCoreDaemons(effects, subs, postgresEnv, {
-      name: i18n('Web Interface'),
-      success: i18n('The web interface is ready'),
-      failure: i18n('The web interface is not ready'),
+  // Every granted shared volume is mounted under its name, read-only or
+  // writable as granted. Granting, revoking, renaming or changing one re-runs
+  // main.
+  const granted = await sdk.getSharedVolumes(effects).const()
+  const sharedVolumes: SharedVolume[] = []
+  for (const { id, name, readonly } of granted) {
+    const outcome = await serverSub.tryMountSharedVolume({
+      id,
+      mountpoint: sharedVolumePath(name),
+      readonly,
     })
+    sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
+  }
+
+  return (
+    buildCoreDaemons(
+      effects,
+      subs,
+      postgresEnv,
+      {
+        name: i18n('Web Interface'),
+        success: i18n('The web interface is ready'),
+        failure: i18n('The web interface is not ready'),
+      },
+      () => followRenamedVolumes(effects, postgresSub, sharedVolumes),
+    )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.
       .addOneshot('enforce-defaults', {
@@ -242,5 +265,41 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: ['immich-server'],
       })
+      .addHealthCheck('shared-volumes', () =>
+        sharedVolumes.length
+          ? {
+              ready: {
+                display: i18n('Shared Volumes'),
+                // Decided when the volumes were mounted, so check once.
+                gracePeriod: 0,
+                trigger: async function* () {
+                  yield
+                },
+                fn: () => {
+                  const names = (mounted: boolean) =>
+                    sharedVolumes
+                      .filter((v) => v.mounted === mounted)
+                      .map((v) => v.name)
+                      .join(', ')
+                  return names(false)
+                    ? {
+                        result: 'failure' as const,
+                        message: i18n('Not available: ${names}', {
+                          names: names(false),
+                        }),
+                      }
+                    : {
+                        result: 'success' as const,
+                        message: i18n(
+                          'Available under /mnt/volumes: ${names}',
+                          { names: names(true) },
+                        ),
+                      }
+                },
+              },
+              requires: [],
+            }
+          : null,
+      )
   )
 })

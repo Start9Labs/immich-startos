@@ -9,7 +9,7 @@
 > upstream documentation is accurate and fully applicable — see the
 > Documentation section of `instructions.md` for links.
 
-[Immich](https://github.com/immich-app/immich) is a self-hosted photo and video library with machine-learning search, face recognition, and mobile apps. This package runs the whole four-container stack, ships one build per accelerator, and can read another StartOS service's files as an external library without copying them.
+[Immich](https://github.com/immich-app/immich) is a self-hosted photo and video library with machine-learning search, face recognition, and mobile apps. This package runs the whole four-container stack, ships one build per accelerator, and can read a StartOS shared volume, or another StartOS service's files, as an external library without copying them.
 
 - **Upstream repo:** <https://github.com/immich-app/immich>
 - **Wrapper repo:** <https://github.com/Start9Labs/immich-startos>
@@ -70,6 +70,10 @@ Four volumes, and the split matters for what a backup costs.
 
 An external library's source volume is additionally mounted into the **server** container, **read-only** — NextExplorer's at `/mnt/nextexplorer`, FileBrowser Quantum's at `/mnt/filebrowser`, Nextcloud's user files (its `data` directory, not its configuration or apps) at `/mnt/nextcloud/data`. Immich indexes those files in place; it never copies them onto the `upload` volume, and it cannot modify them.
 
+**Every shared volume granted to Immich is mounted into the server container at `/mnt/volumes/<volume name>`**, read-only or writable as the grant says. Nothing has to be switched on in an action: the grant is the switch, and granting, changing, renaming or revoking one restarts the service. A volume that is offline at start is skipped, and the service runs without it. Immich's own uploads stay on the `upload` volume; a shared volume holds external libraries only.
+
+**A writable grant changes what Immich can do to the files.** It saves a photo's edited date, location, description and rating in an `.xmp` file beside the photo, so those edits last. It also **deletes the file from the volume when the photo is permanently deleted in Immich**. A read-only grant allows neither.
+
 ## File Models
 
 One model, and **Immich's own configuration is not a file** — it lives in the database, which is where this package writes it.
@@ -78,15 +82,16 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | ------------ | --------- | ------ | ----------------------- | -------------------------------------------- |
 | `store.json` | `startos` | JSON   | Yes — `FileHelper.json` | Install, every init, `main`, and the actions |
 
-| Key                | Purpose                                                                        |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `postgresPassword` | Generated at install; also the credential the backup's dump authenticates with |
-| `primaryUrl`       | The address Immich advertises as its external domain                           |
-| `smtp`             | System SMTP, your own server, or disabled                                      |
-| `exposedSources`   | **The sole authority** for which dependency volumes get mounted                |
-| `apiKey`           | A package-owned Immich API key, in plaintext — Immich stores only its hash     |
-| `nextcloudUsers`   | Cached usernames, because the action context cannot see the mount              |
-| `dependentKeys`    | Which service owns each requested or approved key, by the key's hash           |
+| Key                 | Purpose                                                                        |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `postgresPassword`  | Generated at install; also the credential the backup's dump authenticates with |
+| `primaryUrl`        | The address Immich advertises as its external domain                           |
+| `smtp`              | System SMTP, your own server, or disabled                                      |
+| `exposedSources`    | **The sole authority** for which dependency volumes get mounted                |
+| `apiKey`            | A package-owned Immich API key, in plaintext — Immich stores only its hash     |
+| `nextcloudUsers`    | Cached usernames, because the action context cannot see the mount              |
+| `dependentKeys`     | Which service owns each requested or approved key, by the key's hash           |
+| `sharedVolumeNames` | Each granted shared volume's id and the name it was last mounted under         |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -102,6 +107,18 @@ Immich reads its configuration once at bootstrap, out of `system_metadata`. Two 
 **Database dumps are the admin's to turn back on**, under Administration → Settings → Backup Settings, and the package leaves that choice alone. Immich writes them to the `upload` volume, so they ride along in every StartOS backup. In exchange they give nightly restore points and a database-only restore from Immich's own Maintenance page.
 
 **The direct write exists because the API cannot be used yet.** Immich's config endpoint is admin-key-gated, and on a fresh install there is no admin until you complete sign-up — so a write through the API could never run before Immich first reads its config. The trade-off is that this bypasses the update API and depends on the schema staying stable, which is why a version bump has a checklist attached.
+
+### Following a renamed shared volume
+
+A shared volume's mount path carries its name, so renaming the volume in StartOS moves every photo Immich has indexed on it. `sharedVolumeNames` remembers the name each volume id was last mounted under; when a start finds a different one, the `before-server` oneshot rewrites the old path prefix to the new one **directly in PostgreSQL**, before the server starts, in one transaction:
+
+| Table        | Column         | Holds                                     |
+| ------------ | -------------- | ----------------------------------------- |
+| `asset`      | `originalPath` | Each photo's and video's file             |
+| `asset_file` | `path`         | Sidecar `.xmp` files saved beside a photo |
+| `library`    | `importPaths`  | The folders each external library scans   |
+
+**Immich's API cannot do this.** Changing a library's import path through it makes the next scan trash every photo under the old path and import each one again as new, without its albums, faces or edits. The rewrite keeps every photo's identity. The service log records it as `Shared volume renamed: <old path> -> <new path>`. An offline volume keeps its remembered name, so its rename is followed on the first start that mounts it. A revoked volume is forgotten.
 
 Everything else Immich exposes is yours, edited in its own admin UI. On every start the package re-asserts only `newVersionCheck`, plus the external domain and SMTP when you have set them.
 
@@ -186,6 +203,7 @@ Creates and removes the Immich libraries that point at those mounted paths.
 - **Cost:** seconds. Only while running.
 - **Removing a library deletes it from Immich** — its photo records, not the source files.
 - **A library's owner is fixed when it is created** and cannot be changed afterwards.
+- **Shared volume is offered as a source once Immich has been granted one.** Pick the volume and list folders inside it, or leave the list empty to index the whole volume. The paths it writes are `/mnt/volumes/<volume name>[/<folder>]`.
 - **Rows are applied independently.** A row Immich rejects — usually an import path whose source was disconnected — leaves the other rows and the deletions applied, and the error names the libraries that failed.
 - Nextcloud users are offered from a cached list, because the action cannot see the mount itself.
 
@@ -218,14 +236,19 @@ Init stores an address when none is stored, so this fires only when the hostname
 
 ## Health Checks
 
-Four checks, and only one is displayed.
+Five checks, and at most two are displayed.
 
-| Check           | Displayed       | Method                 | Grace |
-| --------------- | --------------- | ---------------------- | ----- |
-| `postgres`      | Hidden          | `pg_isready`           | —     |
-| `valkey`        | Hidden          | `valkey-cli ping`      | —     |
-| `immich-ml`     | Hidden          | Its port is listening  | —     |
-| `immich-server` | "Web Interface" | Port 2283 is listening | 40 s  |
+| Check            | Displayed        | Method                                  | Grace |
+| ---------------- | ---------------- | --------------------------------------- | ----- |
+| `postgres`       | Hidden           | `pg_isready`                            | —     |
+| `valkey`         | Hidden           | `valkey-cli ping`                       | —     |
+| `immich-ml`      | Hidden           | Its port is listening                   | —     |
+| `immich-server`  | "Web Interface"  | Port 2283 is listening                  | 40 s  |
+| `shared-volumes` | "Shared Volumes" | Which granted volumes mounted, at start | —     |
+
+**Shared Volumes exists only while a shared volume is granted.** It is decided once, when the volumes are mounted: success lists the volumes under `/mnt/volumes`, failure names the ones that were offline. It gates nothing. Restart Immich once an offline volume is back.
+
+**Photos on a volume Immich cannot reach go offline, not away.** The next library scan moves them to the trash marked offline, and a scan after the volume is back restores them with their albums intact. That covers an offline volume and a revoked grant alike.
 
 `postgres` and `valkey` gate the server — so a service that sits in "starting" is waiting on one of the two checks you cannot see. **`immich-ml` gates nothing.** Immich polls the ML server itself and logs it going healthy and unhealthy, and this package supports hardware where that container never starts at all, so gating the server on it would turn a degraded install into a dead one.
 
@@ -242,7 +265,7 @@ Mixed, and the exclusion is the important part.
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the password from `store.json`, with the vector extension preloaded so the index types restore.
 - **`upload` and `startos` are copied wholesale** — every photo and video you have uploaded, plus the package's own state.
 - **`model-cache` is excluded.** The models are re-downloadable, and including them would add gigabytes to every backup for nothing.
-- **External library files are never in this backup.** They live on the source service's volume, and that service backs them up.
+- **External library files are never in this backup.** They live on the source service's volume, and that service backs them up; a shared volume is backed up on its own.
 
 **Expect this backup to be large** — it is the whole photo library. Restore returns the library, the database and the settings; the ML models re-download on first use.
 
@@ -254,11 +277,15 @@ Mixed, and the exclusion is the important part.
 4. **Immich's version check is held off, and its own database dumps start off**, both written directly into the database rather than through its API. Dumps can be turned back on in Immich's admin UI.
 5. **The first account created is the administrator**, and no credential is generated for you.
 6. **Several package features do nothing until sign-up is complete** — the API key, external domain, and SMTP all need an admin to exist.
-7. **External library files are read-only and never copied**, so they are not in this package's backup.
+7. **External library files are never copied**, so they are not in this package's backup. They are read-only except on a shared volume granted read/write.
 8. **A library's owner cannot be changed** after it is created.
 9. **Choosing "disabled" SMTP does not clear Immich's existing credentials.**
 10. **A service you uninstall keeps its key until Immich next starts**, unless it revokes the key itself.
-11. **Edits to an external-library photo's date, location, description or rating don't last**, whether made in Immich or by a service with `asset.update`. Immich keeps an edit in a sidecar file beside the photo, which fails on the read-only mount without failing the job, so the metadata re-read that follows restores the original's values within seconds. Photos in Immich's own library keep their edits.
+11. **Edits to an external-library photo's date, location, description or rating don't last**, whether made in Immich or by a service with `asset.update`. Immich keeps an edit in a sidecar file beside the photo, which fails on the read-only mount without failing the job, so the metadata re-read that follows restores the original's values within seconds. Photos in Immich's own library keep their edits, and so do photos on a shared volume granted read/write.
+12. **Permanently deleting a photo in Immich deletes its file from a shared volume granted read/write.** Grant read-only to rule that out.
+13. **A shared volume holds external libraries only.** Immich's own uploads cannot be moved onto one.
+14. **A renamed shared volume is followed at the next start.** StartOS 0.4.3 does not restart the service on a rename, so restart Immich after renaming a volume; until then it keeps the old path.
+15. **The rename is followed for photos, sidecars and library import paths only.** No other table is rewritten.
 
 ---
 
@@ -280,6 +307,7 @@ volumes:
   db: /var/lib/postgresql (postgres)
   model-cache: /cache (immich-ml)
   startos: host side (store.json)
+shared_volumes: /mnt/volumes/<volume name> (server) # every granted volume; read-only or writable as granted
 file_models:
   - store.json # Immich's own config lives in its database, not a file
 startos_managed_env_vars:
@@ -317,4 +345,5 @@ health_checks:
   - valkey # hidden
   - immich-ml # hidden
   - immich-server # displayed "Web Interface"
+  - shared-volumes # displayed "Shared Volumes"; only while a shared volume is granted
 ```

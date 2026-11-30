@@ -28,6 +28,9 @@ const shape = z.looseObject({
   // The 'startos-managed' Immich API key, in plaintext — Immich stores only its hash.
   apiKey: z.string().optional().catch(undefined),
   nextcloudUsers: z.array(z.string()).optional().catch(undefined),
+  // Shared volume id to the name it was last mounted under, which is how a
+  // rename is told from a new grant. Replaced whole, never merged.
+  sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   // A null keyId is a request the user has not yet approved.
   dependentKeys: z.array(dependentKey).catch([]),
   // Superseded by `exposedSources`; read only by 3.1.0:1's migration.

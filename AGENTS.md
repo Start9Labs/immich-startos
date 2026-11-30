@@ -38,5 +38,6 @@ verified, tried, and decided belongs in the commit message and the PR body.
 - **Keep the AMD GPU match a positive allowlist of discrete families.** StartOS's regex engine has no lookahead, so an iGPU exclusion cannot be expressed, and plain `Radeon` would put `rocm` on Ryzen APU graphics.
 - **The `Makefile`'s `TARGETS`/`ARCHES` overrides and `<variant>-<arch>` leaf rules must stay above the `include` line**, or the release matrix builds nothing.
 - **A write added to `dependentKeyPermissions` must be named in plain words wherever it is approved:** the task reason in `requestAccess.ts`, and the label and warning in `approveAccess.ts`, as `asset.update` is. Any service that depends on Immich can request the list.
+- **`followRenamedVolumes` writes Immich's tables directly, so recheck `asset.originalPath`, `asset_file.path` and `library.importPaths` on every upstream bump.** Don't replace it with the libraries API: a changed import path there re-imports every photo as new.
 - **Complete Immich's sign-up before testing anything that needs an admin.** Until the first account exists (web sign-up, or `POST /api/auth/admin-sign-up`), `ensure-api-key` no-ops and both library actions fail.
 - **`request-access`'s `label` is display-only.** The service chooses it, so never use it for the key's name, the request id or ownership: only `caller` identifies the service.

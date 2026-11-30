@@ -1,4 +1,4 @@
-import { z } from '@start9labs/start-sdk'
+import { T, z } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
@@ -9,6 +9,7 @@ import {
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   NoAdminError,
+  sharedVolumePath,
 } from '../utils'
 
 const { InputSpec, Value, List, Variants } = sdk
@@ -30,6 +31,13 @@ type ExposedSources =
   | null
   | undefined
 
+// Granted shared volumes, id to name.
+type Volumes = Record<string, string>
+const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
+  Object.fromEntries(
+    (await sdk.getSharedVolumes(effects).once()).map((v) => [v.id, v.name]),
+  )
+
 const asMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // The variant set is chosen at render time, so the form infers `source` as
@@ -48,13 +56,26 @@ const sourceValue = z.discriminatedUnion('selection', [
     value: z.object({ user: z.string(), folders: z.array(z.string()) }),
   }),
   z.object({
+    selection: z.literal('volume'),
+    value: z.object({ volume: z.string(), folders: z.array(z.string()) }),
+  }),
+  z.object({
     selection: z.literal('custom'),
     value: z.object({ paths: z.array(z.string()) }),
   }),
 ])
 type SourceValue = z.infer<typeof sourceValue>
 
-function buildImportPaths(source: SourceValue): string[] {
+function buildImportPaths(source: SourceValue, volumes: Volumes): string[] {
+  if (source.selection === 'volume') {
+    const name = volumes[source.value.volume]
+    if (!name) throw new Error(i18n('that shared volume is no longer granted'))
+    // No folders means the whole volume.
+    const folders = source.value.folders.filter(Boolean)
+    return folders.length
+      ? folders.map((f) => `${sharedVolumePath(name)}/${f}`)
+      : [sharedVolumePath(name)]
+  }
   if (source.selection === 'nextexplorer') {
     return source.value.folders
       .filter(Boolean)
@@ -77,7 +98,28 @@ function buildImportPaths(source: SourceValue): string[] {
 function parseLibrary(
   importPaths: string[],
   exposed: ExposedSources,
+  volumes: Volumes,
 ): SourceValue {
+  // Wholly one granted volume: either the volume itself or folders inside it.
+  for (const [id, name] of Object.entries(volumes)) {
+    const root = sharedVolumePath(name)
+    if (importPaths.length === 1 && importPaths[0] === root)
+      return { selection: 'volume', value: { volume: id, folders: [] } }
+    if (
+      importPaths.length > 0 &&
+      importPaths.every(
+        (p) => p.startsWith(`${root}/`) && p.length > root.length + 1,
+      )
+    )
+      return {
+        selection: 'volume',
+        value: {
+          volume: id,
+          folders: importPaths.map((p) => p.slice(root.length + 1)),
+        },
+      }
+  }
+
   const nePrefix = `${NEXTEXPLORER_MOUNTPOINT}/`
   const fbPrefix = `${FILEBROWSER_MOUNTPOINT}/`
   const ncRoot = `${NEXTCLOUD_MOUNTPOINT}/data/`
@@ -137,7 +179,12 @@ function parseLibrary(
 
 // `minLength: null` so a freshly-switched variant starts with zero rows —
 // an auto-created row inherits the value of the sibling row it replaced.
-function foldersBox(placeholder = i18n('e.g. Photos')) {
+function foldersBox(
+  placeholder = i18n('e.g. Photos'),
+  description = i18n(
+    'A folder within the source, written relative to its top level, such as Photos or Photos/2024.',
+  ),
+) {
   return Value.list(
     List.text(
       {
@@ -145,9 +192,7 @@ function foldersBox(placeholder = i18n('e.g. Photos')) {
         default: [],
         minLength: null,
         maxLength: null,
-        description: i18n(
-          'A folder within the source, written relative to its top level, such as Photos or Photos/2024.',
-        ),
+        description,
       },
       {
         patterns: [
@@ -210,6 +255,29 @@ const nextcloudVariant = {
   }),
 }
 
+const volumeVariant = {
+  name: i18n('Shared volume'),
+  spec: InputSpec.of({
+    volume: Value.dynamicSelect(async ({ effects }) => {
+      const values = await grantedVolumes(effects)
+      return {
+        name: i18n('Shared Volume'),
+        values,
+        default: Object.keys(values)[0] ?? null,
+        description: i18n(
+          'A shared volume Immich has been given access to in StartOS.',
+        ),
+      }
+    }),
+    folders: foldersBox(
+      undefined,
+      i18n(
+        'A folder within the volume, written relative to its top level, such as Photos or Photos/2024. Leave the list empty to use the whole volume.',
+      ),
+    ),
+  }),
+}
+
 const customVariant = {
   name: i18n('Custom paths'),
   spec: InputSpec.of({
@@ -221,7 +289,7 @@ const customVariant = {
           minLength: null,
           maxLength: null,
           description: i18n(
-            'Full paths inside Immich. Connected sources are under /mnt/nextexplorer, /mnt/filebrowser and /mnt/nextcloud.',
+            'Full paths inside Immich. Connected sources are under /mnt/nextexplorer, /mnt/filebrowser and /mnt/nextcloud, and each shared volume is under /mnt/volumes.',
           ),
         },
         {
@@ -282,12 +350,15 @@ export const inputSpec = InputSpec.of({
           // Custom paths is always offered, so every library maps to a variant.
           source: Value.dynamicUnion(async ({ effects }) => {
             const exposed = await storeJson.read((s) => s.exposedSources).once()
+            const hasVolumes =
+              Object.keys(await grantedVolumes(effects)).length > 0
 
             const variants: Record<string, { name: string; spec: any }> = {}
             if (exposed?.nextexplorer)
               variants.nextexplorer = nextexplorerVariant
             if (exposed?.filebrowser) variants.filebrowser = filebrowserVariant
             if (exposed?.nextcloud) variants.nextcloud = nextcloudVariant
+            if (hasVolumes) variants.volume = volumeVariant
             variants.custom = customVariant
 
             return {
@@ -298,9 +369,11 @@ export const inputSpec = InputSpec.of({
                   ? 'filebrowser'
                   : exposed?.nextcloud
                     ? 'nextcloud'
-                    : 'custom',
+                    : hasVolumes
+                      ? 'volume'
+                      : 'custom',
               description: i18n(
-                "Where the photos are. A service appears here once it is turned on in Connect Photo Sources.\n- NextExplorer: folders in NextExplorer\n- FileBrowser Quantum: folders in FileBrowser Quantum\n- Nextcloud: folders in one Nextcloud user's files\n- Custom paths: any other location, as full paths",
+                "Where the photos are. A service appears here once it is turned on in Connect Photo Sources, and Shared volume once Immich has been given access to one in StartOS.\n- NextExplorer: folders in NextExplorer\n- FileBrowser Quantum: folders in FileBrowser Quantum\n- Nextcloud: folders in one Nextcloud user's files\n- Shared volume: a StartOS shared volume, or folders in it\n- Custom paths: any other location, as full paths",
               ),
               variants: Variants.of(variants),
               disabled: false,
@@ -318,7 +391,7 @@ export const externalLibraries = sdk.Action.withInput(
   async ({ effects }) => ({
     name: i18n('Manage External Libraries'),
     description: i18n(
-      'Configure external photo libraries from NextExplorer, FileBrowser Quantum or Nextcloud',
+      'Configure external photo libraries from StartOS shared volumes, NextExplorer, FileBrowser Quantum or Nextcloud',
     ),
     warning: i18n(
       'Removing a library here deletes it from Immich (its photo records — not the source files). The owner is set when the library is created and cannot be changed afterward.',
@@ -335,6 +408,7 @@ export const externalLibraries = sdk.Action.withInput(
     if (!apiKey) return { knownIds: [], externalLibraries: [] }
 
     const exposed = await storeJson.read((s) => s.exposedSources).once()
+    const volumes = await grantedVolumes(effects)
     const libs = await immichApi<ImmichLibrary[]>('/libraries', apiKey)
     return {
       knownIds: libs.map((l) => l.id),
@@ -342,7 +416,7 @@ export const externalLibraries = sdk.Action.withInput(
         id: lib.id,
         owner: lib.ownerId,
         name: lib.name,
-        source: parseLibrary(lib.importPaths, exposed),
+        source: parseLibrary(lib.importPaths, exposed, volumes),
       })),
     }
   },
@@ -356,6 +430,7 @@ export const externalLibraries = sdk.Action.withInput(
     if (!apiKey) throw new NoAdminError()
 
     const current = await immichApi<ImmichLibrary[]>('/libraries', apiKey)
+    const volumes = await grantedVolumes(effects)
 
     // Immich validates import paths on update, so any row can be rejected.
     const submittedIds = new Set<string>()
@@ -365,7 +440,10 @@ export const externalLibraries = sdk.Action.withInput(
       // and must not be swept up by the deletion pass below.
       if (row.id) submittedIds.add(row.id)
       try {
-        const importPaths = buildImportPaths(sourceValue.parse(row.source))
+        const importPaths = buildImportPaths(
+          sourceValue.parse(row.source),
+          volumes,
+        )
         if (row.id) {
           // Immich fixes a library's owner at creation, so it isn't sent.
           await immichApi(`/libraries/${row.id}`, apiKey, {

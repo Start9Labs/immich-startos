@@ -14,6 +14,11 @@ export const NEXTEXPLORER_MOUNTPOINT = '/mnt/nextexplorer' as const
 export const FILEBROWSER_MOUNTPOINT = '/mnt/filebrowser' as const
 export const NEXTCLOUD_MOUNTPOINT = '/mnt/nextcloud' as const
 
+// Where a shared volume appears in the server container. The path carries the
+// volume's name, so renaming a volume in StartOS moves it.
+export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
+export type SharedVolume = { id: string; name: string; mounted: boolean }
+
 export const POSTGRES_PATH = '/var/lib/postgresql' as const
 export const POSTGRES_DB = 'immich' as const
 export const POSTGRES_USER = 'postgres' as const
@@ -130,6 +135,7 @@ export function buildCoreDaemons(
   subs: CoreSubs,
   postgresEnv: Awaited<ReturnType<typeof getPostgresEnv>>,
   serverReadyDisplay: { name: string; success: string; failure: string } | null,
+  beforeServer?: () => Promise<void>,
 ) {
   return sdk.Daemons.of(effects)
     .addDaemon('postgres', {
@@ -199,6 +205,18 @@ export function buildCoreDaemons(
       },
       requires: [],
     })
+    .addOneshot('before-server', {
+      // Runs with the database up and Immich down, the one point where the paths
+      // Immich has recorded can be rewritten without it reading them halfway.
+      subcontainer: subs.postgresSub,
+      exec: {
+        fn: async () => {
+          await beforeServer?.()
+          return null
+        },
+      },
+      requires: ['postgres'],
+    })
     .addDaemon('immich-server', {
       subcontainer: subs.serverSub,
       exec: {
@@ -218,7 +236,7 @@ export function buildCoreDaemons(
             timeout: 10_000,
           }),
       },
-      requires: ['postgres', 'valkey'],
+      requires: ['postgres', 'valkey', 'before-server'],
     })
 }
 
@@ -315,6 +333,77 @@ export async function enforceSystemConfigDefaults(
            || '{"enabled":false}'::jsonb)${backupMerge}
   `
   await pgSub.execFail(psqlCmd(sql), pgEnv ? { env: pgEnv } : undefined)
+}
+
+/**
+ * Rewrites the paths Immich recorded under a shared volume's old name to its
+ * new one, for every volume renamed since Immich last ran with it, then
+ * remembers the names. Call it with postgres up and the server down.
+ *
+ * A direct database write, because Immich has no API for it: changing a
+ * library's import path there makes the next scan trash every photo under the
+ * old path and import each again as new, without its albums, faces or edits.
+ * Like {@link enforceSystemConfigDefaults} it depends on the schema, so
+ * re-verify `asset.originalPath`, `asset_file.path` and `library.importPaths`
+ * on every upstream version bump.
+ */
+export async function followRenamedVolumes(
+  effects: T.Effects,
+  pgSub: PgExecSub,
+  volumes: SharedVolume[],
+): Promise<void> {
+  const known = (await storeJson.read((s) => s.sharedVolumeNames).once()) ?? {}
+  const renames = volumes
+    .filter((v) => v.mounted && known[v.id] && known[v.id] !== v.name)
+    .map((v) => [sharedVolumePath(known[v.id]), sharedVolumePath(v.name)])
+
+  if (renames.length) {
+    // One CASE over every rename, so two volumes that swapped names are both
+    // followed rather than the second undoing the first.
+    const under = (column: string) =>
+      renames
+        .map(([from]) => `starts_with(${column}, ${sqlLiteral(`${from}/`)})`)
+        .join(' OR ')
+    const moved = (column: string, exact: boolean) =>
+      `CASE ${renames
+        .map(
+          ([from, to]) =>
+            `WHEN ${exact ? `${column} = ${sqlLiteral(from)} OR ` : ''}starts_with(${column}, ${sqlLiteral(`${from}/`)}) THEN ${sqlLiteral(to)} || substr(${column}, ${from.length + 1})`,
+        )
+        .join(' ')} ELSE ${column} END`
+    const isRoot = renames
+      .map(([from]) => `p = ${sqlLiteral(from)}`)
+      .join(' OR ')
+
+    await pgSub.execFail(
+      psqlCmd(`
+        BEGIN;
+        UPDATE asset SET "originalPath" = ${moved('"originalPath"', false)}
+          WHERE ${under('"originalPath"')};
+        UPDATE asset_file SET path = ${moved('path', false)}
+          WHERE ${under('path')};
+        UPDATE library SET "importPaths" = ARRAY(
+            SELECT ${moved('p', true)}
+            FROM unnest("importPaths") WITH ORDINALITY AS t(p, i) ORDER BY i)
+          WHERE EXISTS (
+            SELECT 1 FROM unnest("importPaths") AS p
+            WHERE ${isRoot} OR ${under('p')});
+        COMMIT;
+      `),
+    )
+    for (const [from, to] of renames)
+      console.info(`Shared volume renamed: ${from} -> ${to}`)
+  }
+
+  // An offline volume keeps the name it was last mounted under, so its rename
+  // is still followed once it is back.
+  const names = Object.fromEntries(
+    volumes.map((v) => [v.id, (!v.mounted && known[v.id]) || v.name]),
+  )
+  if (JSON.stringify(names) !== JSON.stringify(known))
+    await storeJson.update(effects, (store) =>
+      store ? { ...store, sharedVolumeNames: names } : null,
+    )
 }
 
 const immichBase = `http://localhost:${uiPort}/api`

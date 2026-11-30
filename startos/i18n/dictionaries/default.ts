@@ -21,7 +21,7 @@ const dict = {
   'Nextcloud User': 17,
   'The Nextcloud user account that owns the files.': 18,
   'FileBrowser Quantum': 20,
-  'Configure external photo libraries from NextExplorer, FileBrowser Quantum or Nextcloud': 21,
+  'Configure external photo libraries from StartOS shared volumes, NextExplorer, FileBrowser Quantum or Nextcloud': 21,
   'Manage External Libraries': 25,
   'Immich User': 41,
   'The Immich user who owns this library — their timeline shows the photos. Defaults to the admin and cannot be changed after the library is created.': 42,
@@ -29,9 +29,9 @@ const dict = {
   Folders: 44,
   'Custom paths': 45,
   'Import Paths': 46,
-  "Where the photos are. A service appears here once it is turned on in Connect Photo Sources.\n- NextExplorer: folders in NextExplorer\n- FileBrowser Quantum: folders in FileBrowser Quantum\n- Nextcloud: folders in one Nextcloud user's files\n- Custom paths: any other location, as full paths": 47,
+  "Where the photos are. A service appears here once it is turned on in Connect Photo Sources, and Shared volume once Immich has been given access to one in StartOS.\n- NextExplorer: folders in NextExplorer\n- FileBrowser Quantum: folders in FileBrowser Quantum\n- Nextcloud: folders in one Nextcloud user's files\n- Shared volume: a StartOS shared volume, or folders in it\n- Custom paths: any other location, as full paths": 47,
   NextExplorer: 48,
-  'Full paths inside Immich. Connected sources are under /mnt/nextexplorer, /mnt/filebrowser and /mnt/nextcloud.': 50,
+  'Full paths inside Immich. Connected sources are under /mnt/nextexplorer, /mnt/filebrowser and /mnt/nextcloud, and each shared volume is under /mnt/volumes.': 50,
   'e.g. Photos': 90,
   'e.g. Files/Photos': 91,
   'My Photos': 92,
@@ -106,6 +106,14 @@ const dict = {
 
   // utils.ts
   'Immich has no admin account yet. Create one in the Immich web interface first.': 95,
+  'Shared volume': 96,
+  'Shared Volume': 97,
+  'A shared volume Immich has been given access to in StartOS.': 98,
+  'A folder within the volume, written relative to its top level, such as Photos or Photos/2024. Leave the list empty to use the whole volume.': 99,
+  'that shared volume is no longer granted': 100,
+  'Shared Volumes': 101,
+  'Not available: ${names}': 102,
+  'Available under /mnt/volumes: ${names}': 103,
 } as const
 
 /**
