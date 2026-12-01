@@ -401,13 +401,36 @@ export const ORIGINALS_FOLDERS = ['library', 'upload'] as const
 // onto a shared volume: the shared folders are mounted over MEDIA_PATH's, which
 // hides what is to be moved.
 export const LOCAL_ORIGINALS_PATH = '/mnt/startos-upload' as const
-// The photo storage folders on shared volumes, mounted on their own for the
-// move: their path in the whole-volume mount is masked.
+// Transfer contexts alone expose storage roots outside the protected media path.
 export const PHOTO_STORAGE_PATH = '/mnt/startos-photo-storage' as const
-// An empty folder of the `upload` volume, mounted read-only over the photo
-// storage folder in the whole-volume mount. External libraries that index the
-// volume never see Immich's own originals there.
+// The read-only source for hidden originals folders.
 export const EMPTY_FOLDER_SUBPATH = '.startos-empty' as const
+
+/** Originals folder paths beneath a storage root. */
+export const originalsPaths = (root: string) =>
+  ORIGINALS_FOLDERS.map((folder) => posix.join(root, folder))
+
+/** Replaces folder views with empty read-only mounts. */
+export async function maskPhotoStoragePaths(
+  serverSub: CoreSubs['serverSub'],
+  paths: string[],
+): Promise<void> {
+  if (!paths.length) return
+  await serverSub.execFail([
+    'mkdir',
+    '-p',
+    `${MEDIA_PATH}/${EMPTY_FOLDER_SUBPATH}`,
+  ])
+  let mounts = sdk.Mounts.of()
+  for (const mountpoint of paths)
+    mounts = mounts.mountVolume({
+      volumeId: 'upload',
+      subpath: EMPTY_FOLDER_SUBPATH,
+      mountpoint,
+      readonly: true,
+    })
+  await serverSub.mount(mounts)
+}
 
 export const normalizeUploadSubpath = (subpath: string) =>
   posix.normalize(subpath).replace(/\/$/, '')
@@ -416,6 +439,27 @@ export const sameLocation = (a: UploadLocation, b: UploadLocation) =>
   a?.volumeId === b?.volumeId &&
   normalizeUploadSubpath(a?.subpath ?? '.') ===
     normalizeUploadSubpath(b?.subpath ?? '.')
+
+/** Whether relocation intersects the same volume's originals subtrees. */
+export function uploadMoveOverlaps(
+  from: UploadLocation,
+  to: UploadLocation,
+): boolean {
+  if (!from || !to || from.volumeId !== to.volumeId || sameLocation(from, to))
+    return false
+  const source = originalsPaths(normalizeUploadSubpath(from.subpath))
+  const destination = originalsPaths(normalizeUploadSubpath(to.subpath))
+  const contains = (parent: string, child: string) =>
+    child === parent || child.startsWith(`${parent}/`)
+  return source.some((a) =>
+    destination.some((b) => contains(a, b) || contains(b, a)),
+  )
+}
+
+export const uploadOverlapMessage = () =>
+  i18n(
+    'The source and destination originals overlap. Choose a different photo storage folder.',
+  )
 
 export type UploadStatus = {
   result: 'loading' | 'success' | 'failure'
@@ -473,6 +517,7 @@ type ExecSub = {
  * The transfer ID binds partial destination data to its source and destination.
  * Applied state becomes durable before the retry marker is removed.
  * Only Immich may modify the originals folders during relocation.
+ * Same-volume originals subtrees cannot intersect during relocation.
  * Call in the server's subcontainer with the server down.
  */
 export async function moveOriginals(
@@ -481,7 +526,7 @@ export async function moveOriginals(
   move: {
     from: UploadLocation
     to: UploadLocation
-    // The container path of a location's folder.
+    // Available only while copy or transfer cleanup is pending.
     root: (location: UploadLocation) => string
     // What to call a location in a message.
     label: (location: UploadLocation) => string
@@ -497,6 +542,11 @@ export async function moveOriginals(
     })
   }
   abort.throwIfAborted()
+  if (uploadMoveOverlaps(from, to)) {
+    status.result = 'failure'
+    status.message = uploadOverlapMessage()
+    throw new Error(status.message)
+  }
   await storeJson.update(effects, (store) => {
     if (!store || !sameLocation(store.uploadLocation, to))
       throw new Error('Photo storage selection changed')

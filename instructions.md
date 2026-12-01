@@ -43,13 +43,14 @@ Photos and videos you upload — from the phone app's backup or the browser — 
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
 2. Give Immich **Read/write** access to it, either there or on this service's **Shared Volumes** tab.
-3. Run **Set Photo Storage Location**, choose **Shared volume**, pick the volume, and keep or change the folder (default `immich`). The folder must be empty.
+3. Run **Set Photo Storage Location**, choose **Shared volume**, pick the volume, and keep or change the folder (default `immich`). Its `library` and `upload` folders must be empty; other folders are left alone.
 
 Immich restarts and **moves the photos and videos it already has** to the new place before it comes back. The same happens in the other direction if you later switch back to Immich's own storage, or to a different volume.
 
 Things to know:
 
 - **Immich is unavailable during the move**, which can take hours for a large library. The **Photo Storage** health check says when it is moving and when it is done. Do not unplug the drive or shut the server down before then. If interrupted, Immich resumes the recorded transfer on its next start. Once a transfer starts, finish it before choosing another location or adopting a folder; its old source may already be partly emptied. Do not modify the originals folders from another service during a move.
+- **The source and destination originals must not overlap.** A move into the current `library` or `upload` tree is refused before starting; choose a different storage folder.
 - **The new place needs enough free space** for everything. If it does not have it, nothing is moved, and the health check tells you how much is needed.
 - **Immich does not run without that volume.** If the drive is unplugged, or you remove Immich's access or make it read-only, Immich stops and the **Photo Storage** health check says why. It starts again once the volume is back.
 - **A backup of Immich no longer includes your photos and videos.** It still holds your albums, people and settings. **Back the volume up on its own**, or your photos have no backup.
@@ -70,7 +71,7 @@ Choose the access level with care:
 Things to know:
 
 - **Every Immich administrator can read the whole volume**, not only the folders you list.
-- **The folder Immich keeps your uploads in looks empty to external libraries** on the same volume, so they never import those photos a second time.
+- **The uploaded-original folders look empty in the shared-volume view.** Other files remain visible, even if photo storage uses the top level of the volume. Transfer-only paths are gone before Immich starts.
 - **Renaming a volume in StartOS changes nothing in Immich.** Immich knows each volume by a fixed id, which is what its own library settings show in place of the name. Manage External Libraries shows the name.
 - **A volume restored from a backup is a new volume.** Give Immich access to it, then run **Reattach Shared Volume**: pick the missing volume (shown by its last known name and libraries) and the restored one. Immich restarts and finds the photos again with their albums, people and favorites. Don't add a library on the restored volume first: a volume with indexed photos or libraries, including trash, or reserved for another reattachment is not offered.
 - **Giving access to the original later does not switch the libraries back.** The restored copy remains their source; the original is available by name for other libraries. To switch back, revoke the copy's grant and choose the unused original in Reattach Shared Volume. If the copy also holds uploaded photos, configure Photo Storage first.

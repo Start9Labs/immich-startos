@@ -1,7 +1,12 @@
 import { sdk } from '../sdk'
 import { storeJson, UploadLocation } from '../fileModels/store.json'
 import { i18n } from '../i18n'
-import { normalizeUploadSubpath, sameLocation } from '../utils'
+import {
+  normalizeUploadSubpath,
+  sameLocation,
+  uploadMoveOverlaps,
+  uploadOverlapMessage,
+} from '../utils'
 
 const { InputSpec, Value, Variants } = sdk
 
@@ -50,7 +55,7 @@ const inputSpec = InputSpec.of({
           subfolder: Value.text({
             name: i18n('Folder'),
             description: i18n(
-              'Folder on the shared volume for Immich to keep photos and videos in. Created automatically. It must not already hold files, unless you turn on the switch below.',
+              'Folder on the shared volume for Immich to keep photos and videos in. Created automatically. For a move, its library and upload folders must be empty. Other folders are left alone.',
             ),
             default: 'immich',
             required: true,
@@ -144,6 +149,8 @@ export const setUploadLocation = sdk.Action.withInput(
           ),
         )
       }
+      if (!adopt && uploadMoveOverlaps(store.uploadApplied, uploadLocation))
+        throw new Error(uploadOverlapMessage())
       return {
         ...store,
         uploadLocation,

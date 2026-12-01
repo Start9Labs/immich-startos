@@ -20,17 +20,20 @@ import {
   immichApi,
   LOCAL_ORIGINALS_PATH,
   MEDIA_PATH,
+  maskPhotoStoragePaths,
   moveOriginals,
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   ORIGINALS_FOLDERS,
+  originalsPaths,
   PHOTO_STORAGE_PATH,
-  EMPTY_FOLDER_SUBPATH,
   sameLocation,
   SharedVolume,
   sharedVolumePath,
   sharedVolumeRoots,
   UploadStatus,
+  uploadMoveOverlaps,
+  uploadOverlapMessage,
   withAdminApiKey,
   withDependentKeyLock,
 } from './utils'
@@ -40,13 +43,15 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   const postgresEnv = await getPostgresEnv(effects)
 
-  // Excluding oneshot-written keys prevents their updates from restarting the stack.
+  // Transfer completion invalidates mounts only after marker cleanup finishes.
   const store = await storeJson
     .read((s) => ({
       exposedSources: s.exposedSources,
       smtp: s.smtp,
       uploadLocation: s.uploadLocation,
       uploadAdoptionRevision: s.uploadAdoptionRevision,
+      uploadSettled:
+        !s.uploadTransfer && sameLocation(s.uploadApplied, s.uploadLocation),
       volumeAliases: s.volumeAliases,
       appliedVolumeAliases: s.appliedVolumeAliases,
     }))
@@ -88,12 +93,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
 
-  // Where the originals should be, and where they are. Read once: the move
-  // itself updates `uploadApplied`, and must not restart what it just started.
+  // An active transfer retains its mounts through marker cleanup.
   const uploadTo = store.uploadLocation
   const uploadFrom =
     (await storeJson.read((s) => s.uploadApplied).once()) ?? null
   const moving = !sameLocation(uploadFrom, uploadTo)
+  const localOriginalsMounted =
+    !store.uploadSettled && moving && uploadFrom === null && uploadTo !== null
 
   let serverMounts = sdk.Mounts.of().mountVolume({
     volumeId: 'upload',
@@ -103,7 +109,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   })
   // The shared folders are mounted over the local ones, so a move onto a
   // shared volume reaches the local originals through a second mount.
-  if (moving && uploadTo) {
+  if (localOriginalsMounted) {
     serverMounts = serverMounts.mountVolume({
       volumeId: 'upload',
       mountpoint: LOCAL_ORIGINALS_PATH,
@@ -191,7 +197,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // switched to read-only or go offline; so can the one they are being moved
   // from. Without either, Immich would start on empty folders and report every
   // photo missing, so it is not started at all.
-  const uploadProblem = [uploadTo, ...(moving ? [uploadFrom] : [])]
+  const unavailableUploadVolume = [uploadTo, ...(moving ? [uploadFrom] : [])]
     .filter((location) => location !== null)
     .map((location) => {
       const grant = volumeOf(location)
@@ -212,6 +218,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
             : null
     })
     .find((problem) => problem !== null)
+  const uploadProblem = uploadMoveOverlaps(uploadFrom, uploadTo)
+    ? uploadOverlapMessage()
+    : unavailableUploadVolume
   if (uploadProblem) {
     return sdk.Daemons.of(effects).addHealthCheck('upload-location', {
       ready: {
@@ -226,43 +235,25 @@ export const main = sdk.setupMain(async ({ effects }) => {
     })
   }
 
-  // Each photo storage folder on a shared volume is mounted at uploadRoot, then
-  // masked by an empty read-only folder in the whole-volume mount: an external
-  // library indexing that volume would otherwise import Immich's originals a
-  // second time, and permanently deleting such a duplicate deletes the original.
+  // Only originals folders are masked; their siblings remain library sources.
   const storageFolders = [uploadTo, ...(moving ? [uploadFrom] : [])].filter(
     (location) => location !== null,
   )
-  if (storageFolders.length) {
-    await serverSub.execFail([
-      'mkdir',
-      '-p',
-      `${MEDIA_PATH}/${EMPTY_FOLDER_SUBPATH}`,
-    ])
-  }
   for (const location of storageFolders) {
     const inVolume = `${sharedVolumePath(volumeOf(location)!.root)}/${location.subpath}`
-    await serverSub.execFail([
-      'mkdir',
-      '-p',
-      ...ORIGINALS_FOLDERS.map((folder) => `${inVolume}/${folder}`),
-    ])
-    const outcome = await serverSub.tryMountSharedVolume({
-      id: location.volumeId,
-      subpath: location.subpath,
-      mountpoint: uploadRoot(location),
-      readonly: false,
-    })
-    if (outcome.kind !== 'mounted')
-      throw new Error(`Shared volume ${location.volumeId} went away`)
-    await serverSub.mount(
-      sdk.Mounts.of().mountVolume({
-        volumeId: 'upload',
-        subpath: EMPTY_FOLDER_SUBPATH,
-        mountpoint: inVolume,
-        readonly: true,
-      }),
-    )
+    const originals = originalsPaths(inVolume)
+    await serverSub.execFail(['mkdir', '-p', ...originals])
+    if (!store.uploadSettled) {
+      const outcome = await serverSub.tryMountSharedVolume({
+        id: location.volumeId,
+        subpath: location.subpath,
+        mountpoint: uploadRoot(location),
+        readonly: false,
+      })
+      if (outcome.kind !== 'mounted')
+        throw new Error(`Shared volume ${location.volumeId} went away`)
+    }
+    await maskPhotoStoragePaths(serverSub, originals)
   }
 
   // The two folders of originals come from the shared volume. Everything else
@@ -322,6 +313,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
           uploadStatus,
           abort,
         )
+        if (!store.uploadSettled)
+          throw new Error(
+            'Photo storage completed; waiting for main to remount',
+          )
       },
     )
       // Writes system_metadata[system-config] directly rather than through

@@ -93,16 +93,19 @@ By default everything Immich stores is on the `upload` volume. **Set Photo Stora
 
 Thumbnails stay on internal storage so browsing does not wait on a slow drive. Because the folders are mounted at the paths Immich already uses, **nothing Immich recorded changes**: its database keeps the same paths wherever the files are.
 
-**The photo storage folder is masked in the whole-volume mount.** An empty read-only folder of the `upload` volume (`.startos-empty`) is mounted over `/mnt/volumes/<volume id>/<folder>`, so an external library indexing that volume, whether made in Manage External Libraries or in Immich's own settings, sees it empty. Otherwise it would import every uploaded original a second time, and permanently deleting such a duplicate would delete the original. During a move each storage folder is reached through its own mount under `/mnt/startos-photo-storage`.
+**Only the uploaded-original folders are masked in the whole-volume view.** An empty read-only folder of the `upload` volume (`.startos-empty`) is mounted over `/mnt/volumes/<logical root>/<folder>/{library,upload}`. The parent and other files remain visible, including when `<folder>` is `.`. An external library cannot index uploaded originals through that view and then delete them through duplicate assets.
+
+**Transfer views never coexist with the API.** Pending copy or marker cleanup mounts storage roots under `/mnt/startos-photo-storage`; local-to-shared moves also use `/mnt/startos-upload`. Once applied state matches the request and the journal is cleared, a derived `uploadSettled` observation restarts main. The next context has only the destination's public masks and no transfer views. The pending context cannot start the API, even if its oneshot retries before main restarts.
 
 **Switching moves the data, at the next start.** `store.json` holds where the originals should be (`uploadLocation`) and where they are (`uploadApplied`). When they differ, the `before-server` oneshot — the server is not yet running — copies both folders to the new place, checks that every file arrived with its size, empties the old place, and records the new one. It works in every direction: internal to a volume, back again, and from one volume or folder to another.
 
 - **The source is emptied only after the whole copy is verified.** A persistent transfer id binds the source and destination to `.startos-moving`, whose token is published atomically. The marker remains through source cleanup, the applied-location write and its durability sync, and is then removed before the transfer record is cleared. Interrupted cleanup resumes the same transfer; a completed transfer is not replayed after a dependency restart.
 - **The destination folders must be empty.** A destination that already has files in `library` or `upload` fails before copying unless its marker contains this transfer's id. Another transfer's marker never permits overwriting its files.
+- **Same-volume originals subtrees must not overlap.** The action and relocation owner reject intersections before a transfer journal is created. Moving `immich` to `immich/library/new` is unsafe; moving `immich/old` to `immich` is allowed when the destination originals folders are empty.
 - **Free space is checked first** when the two places are on different filesystems. A matching in-progress transfer skips the full-copy preflight; already-copied bytes do not count as newly required space.
 - **Only Immich may modify the originals folders during relocation.** Other services must not write to those folders until the transfer finishes.
-- **Immich is down for the whole move.** The **Photo Storage** health check says it is moving, and the service log has `Moving originals: <from> -> <to>` and `Moved originals: …`. A failure shows in the same check and Immich does not start.
-- While a move onto a shared volume is pending, the `upload` volume is also mounted at `/mnt/startos-upload`, which is how the copy reaches the folders the shared ones are mounted over. It stays until the next restart.
+- **Immich is down for the whole move.** The **Photo Storage** health check says it is moving, and the service log has `Moving originals: <from> -> <to>`. A failure shows in the same check and Immich does not start. Completion remounts before the API starts; applied-state writes alone cannot interrupt marker cleanup.
+- Obsolete source masks disappear in that final remount. A settled dependency-recovery retry needs no transfer views and does not replay the move.
 
 **Immich does not run without the volume its originals are on.** If the grant is revoked, changed to read-only, or the volume is offline, `main` starts no daemon and returns only a failing **Photo Storage** check that says which. Started without it, Immich would find its folders empty and refuse to start, or report every photo missing. The same applies to the volume being moved _from_ while a move is pending.
 
@@ -116,22 +119,22 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | ------------ | --------- | ------ | ----------------------- | -------------------------------------------- |
 | `store.json` | `startos` | JSON   | Yes — `FileHelper.json` | Install, every init, `main`, and the actions |
 
-| Key                      | Purpose                                                                            |
-| ------------------------ | ---------------------------------------------------------------------------------- |
-| `postgresPassword`       | Generated at install; also authenticates the database dump                         |
-| `primaryUrl`             | The address Immich advertises as its external domain                               |
-| `smtp`                   | System SMTP, a custom server, or disabled                                          |
-| `exposedSources`         | **The sole authority** for which dependency volumes get mounted                    |
-| `apiKey`                 | A package-owned Immich API key, in plaintext                                       |
-| `nextcloudUsers`         | Cached usernames for the action's dropdown                                         |
-| `sharedVolumeNames`      | Last observed names by logical root, for Reattach Shared Volume                    |
-| `dependentKeys`          | Which service owns each requested or approved key, by its hash                     |
-| `uploadLocation`         | Desired shared volume id and folder, or null for the `upload` volume               |
-| `uploadApplied`          | The current location of originals                                                  |
-| `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup    |
-| `uploadAdoptionRevision` | Invalidates main on explicit adoption without reacting to ordinary move completion |
-| `volumeAliases`          | Requested logical-root-to-physical-volume bindings                                 |
-| `appliedVolumeAliases`   | Validated bindings used by mounts and library actions                              |
+| Key                      | Purpose                                                                             |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `postgresPassword`       | Generated at install; also authenticates the database dump                          |
+| `primaryUrl`             | The address Immich advertises as its external domain                                |
+| `smtp`                   | System SMTP, a custom server, or disabled                                           |
+| `exposedSources`         | **The sole authority** for which dependency volumes get mounted                     |
+| `apiKey`                 | A package-owned Immich API key, in plaintext                                        |
+| `nextcloudUsers`         | Cached usernames for the action's dropdown                                          |
+| `sharedVolumeNames`      | Last observed names by logical root, for Reattach Shared Volume                     |
+| `dependentKeys`          | Which service owns each requested or approved key, by its hash                      |
+| `uploadLocation`         | Desired shared volume id and folder, or null for the `upload` volume                |
+| `uploadApplied`          | The current location of originals                                                   |
+| `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup     |
+| `uploadAdoptionRevision` | Invalidates main on explicit adoption; cleanup completion has a derived observation |
+| `volumeAliases`          | Requested logical-root-to-physical-volume bindings                                  |
+| `appliedVolumeAliases`   | Validated bindings used by mounts and library actions                               |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -367,7 +370,7 @@ volumes:
   model-cache: /cache (immich-ml)
   startos: host side (store.json)
 shared_volumes: /mnt/volumes/<volume id> (server) # every granted volume; read-only or writable as granted; ids, so renames change no path
-upload_location: # set-upload-location; <folder>/library and <folder>/upload of a shared volume mounted over /usr/src/app/upload/{library,upload}; <folder> masked empty in /mnt/volumes
+upload_location: # set-upload-location; <folder>/{library,upload} of a shared volume mounted over /usr/src/app/upload/{library,upload}; only those two folders masked in /mnt/volumes; no transfer views while the API runs
 file_models:
   - store.json # Immich's own config lives in its database, not a file
 startos_managed_env_vars:

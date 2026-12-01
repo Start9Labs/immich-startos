@@ -120,7 +120,7 @@ const dict = {
   'read-only': 107,
   'Immich has no access to a shared volume yet. Give it access under Shared Volumes in StartOS, then run this action again.': 108,
   Folder: 109,
-  'Folder on the shared volume for Immich to keep photos and videos in. Created automatically. It must not already hold files, unless you turn on the switch below.': 110,
+  'Folder on the shared volume for Immich to keep photos and videos in. Created automatically. For a move, its library and upload folders must be empty. Other folders are left alone.': 110,
   'Cannot start with a slash or contain a .. folder': 111,
   "The Photos Are Already There; Don't Move Anything": 112,
   'Set Photo Storage Location': 113,
@@ -154,6 +154,7 @@ const dict = {
   'Applying shared volume reattachment': 144,
   'Reattachment was not applied. Indexed paths still use ${names}. Choose another replacement.': 145,
   'Shared volume reattachment could not be applied. Restart Immich to retry or choose another replacement. See the service log for details.': 146,
+  'The source and destination originals overlap. Choose a different photo storage folder.': 147,
 } as const
 
 /**
