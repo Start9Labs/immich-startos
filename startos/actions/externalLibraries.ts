@@ -3,6 +3,7 @@ import { sdk } from '../sdk'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import {
+  asMessage,
   externalFolderPattern,
   FILEBROWSER_MOUNTPOINT,
   getOrMintApiKey,
@@ -61,8 +62,6 @@ function pathById(path: string, volumes: Volumes): string {
     Object.fromEntries(Object.entries(volumes).map(([id, name]) => [name, id])),
   )
 }
-
-const asMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // The variant set is chosen at render time, so the form infers `source` as
 // `{ selection: string; value: any }`. Parsing narrows it back.

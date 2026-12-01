@@ -12,6 +12,9 @@ import { sdk } from './sdk'
 
 export const uiPort = 2283 as const
 
+export const asMessage = (e: unknown) =>
+  e instanceof Error ? e.message : String(e)
+
 // Host ids (the sdk.MultiHost.of groups) — distinct from the interface ids exported on them.
 export const uiHostId = 'ui-multi'
 export const uiInterfaceId = 'ui'
@@ -705,7 +708,7 @@ export async function applyVolumeAliases(
   } catch (error) {
     abort.throwIfAborted()
     console.error(
-      `Applying shared volume bindings failed; request retained: ${error instanceof Error ? error.message : String(error)}`,
+      `Applying shared volume bindings failed; request retained: ${asMessage(error)}`,
     )
     return {
       result: 'failure',
