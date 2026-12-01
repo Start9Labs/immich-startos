@@ -41,7 +41,7 @@ const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
   Object.fromEntries(
     sharedVolumeRoots(
       await sdk.getSharedVolumes(effects).once(),
-      (await storeJson.read((s) => s.volumeAliases).once()) ?? {},
+      (await storeJson.read((s) => s.appliedVolumeAliases).once()) ?? {},
     ).map((v) => [v.root, v.name]),
   )
 

@@ -1,6 +1,7 @@
-import { T, utils } from '@start9labs/start-sdk'
+import { healthFns, T, utils } from '@start9labs/start-sdk'
 import { createHash, randomBytes } from 'crypto'
 import { posix } from 'path'
+import { isDeepStrictEqual } from 'util'
 import {
   DependentKey,
   storeJson,
@@ -28,22 +29,32 @@ export const externalFolderPattern = new RegExp(
 export const SHARED_VOLUMES_MOUNTPOINT = '/mnt/volumes' as const
 export const sharedVolumePath = (id: string) =>
   `${SHARED_VOLUMES_MOUNTPOINT}/${id}`
+
+function unaliasedSharedVolumeRoot(
+  id: string,
+  aliases: Record<string, string>,
+) {
+  let root = id
+  while (Object.prototype.hasOwnProperty.call(aliases, root))
+    root = `original-${root}`
+  return root
+}
+
 /**
- * Each granted volume with the id its mount path carries: the missing volume it
- * was reattached in place of, else its own.
- * Immich's records under a reattached volume keep the missing volume's paths.
+ * Persisted bindings select the storage at each logical root across grant changes.
+ * Regranting an original never displaces its selected replacement.
+ * Displaced originals use original- roots outside the native GUID namespace.
  */
 export function sharedVolumeRoots<V extends { id: string }>(
   granted: V[],
   aliases: Record<string, string>,
 ): (V & { root: string })[] {
-  const grantedIds = new Set(granted.map((v) => v.id))
-  const missing = Object.keys(aliases)
-    .filter((id) => !grantedIds.has(id))
-    .sort()
+  const replacements = new Map<string, string>(
+    Object.entries(aliases).map(([root, id]) => [id, root]),
+  )
   return granted.map((v) => ({
     ...v,
-    root: missing.find((id) => aliases[id] === v.id) ?? v.id,
+    root: replacements.get(v.id) ?? unaliasedSharedVolumeRoot(v.id, aliases),
   }))
 }
 
@@ -51,9 +62,9 @@ export function sharedVolumeRoots<V extends { id: string }>(
 export function splitSharedVolumePath(
   path: string,
 ): { segment: string; rest: string } | null {
-  const m = path.match(
-    new RegExp(`^${SHARED_VOLUMES_MOUNTPOINT}/([^/]+)(/.*)?$`),
-  )
+  const m = posix
+    .normalize(path)
+    .match(new RegExp(`^${SHARED_VOLUMES_MOUNTPOINT}/([^/]+)(/.*)?$`, 's'))
   return m ? { segment: m[1], rest: m[2] ?? '' } : null
 }
 export type SharedVolume = { id: string; name: string; mounted: boolean }
@@ -286,7 +297,11 @@ function sqlLiteral(value: string): string {
 type PgExecSub = {
   execFail(
     cmd: string[],
-    opts?: { env?: Record<string, string>; timeout?: number | null },
+    opts?: {
+      env?: Record<string, string>
+      timeout?: number | null
+      abort?: AbortSignal
+    },
   ): Promise<{ stdout: string | Buffer }>
 }
 
@@ -583,33 +598,140 @@ export async function moveOriginals(
 const sharedVolumePrefixSql = (column: string, root: string) =>
   `(lower(${column}) = lower(${root}) OR lower(left(${column}, char_length(${root} || '/'))) = lower(${root} || '/'))`
 
-/** Shared volume IDs referenced by library paths or assets, including trash. */
+/**
+ * Logical roots referenced by library paths or assets, including trash.
+ * Immich stores canonical asset paths; library import paths need normalization.
+ */
 export async function occupiedSharedVolumes(
   pgSub: PgExecSub,
-  ids: string[],
-  pgEnv?: Record<string, string>,
+  roots: string[],
+  options?: { env?: Record<string, string>; abort?: AbortSignal },
 ): Promise<string[]> {
-  if (!ids.length) return []
-  const candidates = ids
-    .map((id) => `(${sqlLiteral(id)}, ${sqlLiteral(sharedVolumePath(id))})`)
+  if (!roots.length) return []
+  const candidates = roots
+    .map(
+      (root) => `(${sqlLiteral(root)}, ${sqlLiteral(sharedVolumePath(root))})`,
+    )
     .join(', ')
   const res = await pgSub.execFail(
     psqlCmd(
       `
       WITH candidates (id, root) AS (VALUES ${candidates})
-      SELECT COALESCE(json_agg(c.id), '[]') FROM candidates AS c
-      WHERE EXISTS (SELECT 1 FROM asset
-        WHERE "libraryId" IS NOT NULL
-          AND ${sharedVolumePrefixSql('"originalPath"', 'c.root')})
-        OR EXISTS (SELECT 1 FROM library,
-          LATERAL unnest("importPaths") AS p
-          WHERE ${sharedVolumePrefixSql('p', 'c.root')})
+      SELECT json_build_object(
+        'assetRoots', (SELECT COALESCE(json_agg(c.id), '[]') FROM candidates AS c
+          WHERE EXISTS (SELECT 1 FROM asset
+            WHERE "libraryId" IS NOT NULL
+              AND ${sharedVolumePrefixSql('"originalPath"', 'c.root')})),
+        'imports', (SELECT COALESCE(json_agg("importPaths"), '[]') FROM library)
+      )
       `,
       true,
     ),
-    { ...(pgEnv ? { env: pgEnv } : {}), timeout: null },
+    { ...options, timeout: null },
   )
-  return JSON.parse(res.stdout.toString())
+  const data: { assetRoots: string[]; imports: string[][] } = JSON.parse(
+    res.stdout.toString(),
+  )
+  const imports = new Set(
+    data.imports
+      .flat()
+      .map((path) => splitSharedVolumePath(path)?.segment.toLowerCase()),
+  )
+  return [
+    ...new Set([
+      ...data.assetRoots,
+      ...roots.filter((root) => imports.has(root.toLowerCase())),
+    ]),
+  ]
+}
+
+/** Physical volumes reserved by requested or applied bindings. */
+export function reservedVolumeAliasTargets(
+  requested: Record<string, string>,
+  applied: Record<string, string>,
+): Set<string> {
+  return new Set([...Object.values(requested), ...Object.values(applied)])
+}
+
+/**
+ * Applies requested bindings only when vacated roots have no library or asset records.
+ * Failures retain the request and the mounted bindings.
+ * Committing bindings requires main to remount before the server starts.
+ * Call with PostgreSQL up and the server down.
+ */
+export async function applyVolumeAliases(
+  effects: T.Effects,
+  pgSub: PgExecSub,
+  granted: { id: string; name: string }[],
+  mountedAliases: Record<string, string>,
+  abort: AbortSignal,
+): Promise<healthFns.HealthCheckResult> {
+  abort.throwIfAborted()
+  const restartRequired = new Error(
+    'Shared volume configuration changed; waiting for main to restart',
+  )
+  const state = await storeJson
+    .read((s) => ({
+      requested: s.volumeAliases,
+      applied: s.appliedVolumeAliases,
+    }))
+    .once()
+  if (!state || !isDeepStrictEqual(state.applied, mountedAliases))
+    throw restartRequired
+  if (isDeepStrictEqual(state.requested, state.applied))
+    return { result: 'disabled', message: '' }
+
+  const mounted = sharedVolumeRoots(granted, mountedAliases)
+  const requestedRoots = new Set(
+    sharedVolumeRoots(granted, state.requested).map((v) => v.root),
+  )
+  const vacated = mounted.filter((v) => !requestedRoots.has(v.root))
+  let occupied: Set<string>
+  try {
+    occupied = new Set(
+      await occupiedSharedVolumes(
+        pgSub,
+        vacated.map((v) => v.root),
+        { abort },
+      ),
+    )
+  } catch (error) {
+    abort.throwIfAborted()
+    console.error(
+      `Applying shared volume bindings failed; request retained: ${error}`,
+    )
+    return {
+      result: 'failure',
+      message: i18n(
+        'Shared volume reattachment could not be applied. Restart Immich to retry or choose another replacement. See the service log for details.',
+      ),
+    }
+  }
+  if (occupied.size)
+    return {
+      result: 'failure',
+      message: i18n(
+        'Reattachment was not applied. Indexed paths still use ${names}. Choose another replacement.',
+        {
+          names: vacated
+            .filter((v) => occupied.has(v.root))
+            .map((v) => v.name)
+            .join(', '),
+        },
+      ),
+    }
+
+  await storeJson.update(effects, (store) => {
+    abort.throwIfAborted()
+    if (
+      !store ||
+      !isDeepStrictEqual(store.appliedVolumeAliases, mountedAliases) ||
+      !isDeepStrictEqual(store.volumeAliases, state.requested)
+    )
+      throw restartRequired
+    return { ...store, appliedVolumeAliases: state.requested }
+  })
+  throw restartRequired
 }
 
 const immichBase = `http://localhost:${uiPort}/api`

@@ -1,3 +1,5 @@
+import { healthFns } from '@start9labs/start-sdk'
+import { isDeepStrictEqual } from 'util'
 import { manifest as filebrowserManifest } from 'filebrowser-quantum-startos/startos/manifest'
 import { manifest as nextcloudManifest } from 'nextcloud-startos/startos/manifest'
 import { manifest as nextexplorerManifest } from 'nextexplorer-startos/startos/manifest'
@@ -6,6 +8,7 @@ import { i18n } from './i18n'
 import { primaryUrl } from './primaryUrl'
 import { sdk } from './sdk'
 import {
+  applyVolumeAliases,
   buildCoreDaemons,
   createCoreSubs,
   dropDependentKeys,
@@ -43,6 +46,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       uploadLocation: s.uploadLocation,
       uploadAdoptionRevision: s.uploadAdoptionRevision,
       volumeAliases: s.volumeAliases,
+      appliedVolumeAliases: s.appliedVolumeAliases,
     }))
     .const(effects)
   if (!store) throw new Error('store.json not found')
@@ -142,7 +146,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // main.
   const granted = sharedVolumeRoots(
     await sdk.getSharedVolumes(effects).const(),
-    store.volumeAliases,
+    store.appliedVolumeAliases,
   )
   await storeJson.update(effects, (store) =>
     store
@@ -150,12 +154,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           ...store,
           sharedVolumeNames: {
             ...store.sharedVolumeNames,
-            ...Object.fromEntries(
-              granted.flatMap((v) => [
-                [v.id, v.name],
-                [v.root, v.name],
-              ]),
-            ),
+            ...Object.fromEntries(granted.map((v) => [v.root, v.name])),
           },
         }
       : null,
@@ -246,6 +245,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
   const uploadStatus: UploadStatus = { result: 'loading', message: '' }
+  const aliasesPending = !isDeepStrictEqual(
+    store.volumeAliases,
+    store.appliedVolumeAliases,
+  )
+  const aliasStatus: healthFns.HealthCheckResult = {
+    result: 'loading',
+    message: i18n('Applying shared volume reattachment'),
+  }
 
   return (
     buildCoreDaemons(
@@ -257,8 +264,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
         success: i18n('The web interface is ready'),
         failure: i18n('The web interface is not ready'),
       },
-      (abort) =>
-        moveOriginals(
+      async (abort) => {
+        Object.assign(
+          aliasStatus,
+          await applyVolumeAliases(
+            effects,
+            postgresSub,
+            granted,
+            store.appliedVolumeAliases,
+            abort,
+          ),
+        )
+        await moveOriginals(
           effects,
           serverSub,
           {
@@ -269,7 +286,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
           uploadStatus,
           abort,
-        ),
+        )
+      },
     )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.
@@ -399,6 +417,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: ['immich-server'],
       })
+      .addHealthCheck('volume-reattachment', () =>
+        aliasesPending
+          ? {
+              ready: {
+                display: i18n('Reattach Shared Volume'),
+                gracePeriod: 0,
+                fn: () => ({ ...aliasStatus }),
+              },
+              requires: [],
+            }
+          : null,
+      )
       .addHealthCheck('upload-location', () =>
         uploadTo || moving
           ? {

@@ -7,6 +7,7 @@ import {
   immichApi,
   NoAdminError,
   occupiedSharedVolumes,
+  reservedVolumeAliasTargets,
   sharedVolumeRoots,
   splitSharedVolumePath,
   withDb,
@@ -15,12 +16,14 @@ import { ImmichLibrary } from './externalLibraries'
 
 const { InputSpec, Value } = sdk
 
-// Missing: volume ids Immich's libraries use that no granted volume is mounted
-// at, with the libraries' names. Free: granted volumes with no records of
-// their own that are not reattached in place of another.
+// Replacements cannot hide records at their current logical roots.
 async function volumeUsage(effects: T.Effects, apiKey: string) {
   const state = await storeJson
-    .read((s) => ({ names: s.sharedVolumeNames, aliases: s.volumeAliases }))
+    .read((s) => ({
+      names: s.sharedVolumeNames,
+      aliases: s.appliedVolumeAliases,
+      requested: s.volumeAliases,
+    }))
     .once()
   const aliases = state?.aliases ?? {}
   const granted = sharedVolumeRoots(
@@ -36,19 +39,18 @@ async function volumeUsage(effects: T.Effects, apiKey: string) {
       missing[id] = [...new Set([...(missing[id] ?? []), lib.name])]
     }
   }
-  const unaliased = granted.filter(
-    (v) => v.root === v.id && !Object.values(aliases).includes(v.id),
-  )
+  const reserved = reservedVolumeAliasTargets(state?.requested ?? {}, aliases)
+  const unaliased = granted.filter((v) => !reserved.has(v.id))
   const occupied = new Set(
     await withDb(effects, (pgSub, pgEnv) =>
       occupiedSharedVolumes(
         pgSub,
-        unaliased.map((v) => v.id),
-        pgEnv,
+        unaliased.map((v) => v.root),
+        { env: pgEnv },
       ),
     ),
   )
-  const free = unaliased.filter((v) => !occupied.has(v.id))
+  const free = unaliased.filter((v) => !occupied.has(v.root))
   const names: Record<string, string> = state?.names ?? {}
   return { missing, free, names }
 }
@@ -91,7 +93,7 @@ const inputSpec = InputSpec.of({
     return {
       name: i18n('Replacement'),
       description: i18n(
-        'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes Immich already has photos or libraries on, including trashed photos, or that already replace another volume, are not offered.',
+        'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes with external libraries or photos, including trash, or reserved by a reattachment are not offered.',
       ),
       values,
       default: free[0]?.id ?? null,
@@ -134,23 +136,20 @@ export const reattachVolume = sdk.Action.withInput(
       !free.some((v) => v.id === input.replacement)
     )
       throw new Error(invalidSelectionMessage)
-    // Main restarts on the change and mounts the replacement at the missing
-    // volume's path.
+    // Only before-server commits bindings after the API's writers have stopped.
     await storeJson.update(effects, (store) => {
       if (!store) return null
       if (
-        Object.entries(store.volumeAliases).some(
-          ([from, to]) => to === input.replacement && from !== input.missing,
-        )
+        reservedVolumeAliasTargets(
+          store.volumeAliases,
+          store.appliedVolumeAliases,
+        ).has(input.replacement)
       )
         throw new Error(invalidSelectionMessage)
-      return {
-        ...store,
-        volumeAliases: {
-          ...store.volumeAliases,
-          [input.missing]: input.replacement,
-        },
-      }
+      const aliases = { ...store.volumeAliases }
+      if (input.missing === input.replacement) delete aliases[input.missing]
+      else aliases[input.missing] = input.replacement
+      return { ...store, volumeAliases: aliases }
     })
     return null
   },

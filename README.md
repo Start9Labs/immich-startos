@@ -70,9 +70,9 @@ Four volumes, and the split matters for what a backup costs.
 
 An external library's source volume is additionally mounted into the **server** container, **read-only** — NextExplorer's at `/mnt/nextexplorer`, FileBrowser Quantum's at `/mnt/filebrowser`, Nextcloud's user files (its `data` directory, not its configuration or apps) at `/mnt/nextcloud/data`. Immich indexes those files in place; it never copies them onto the `upload` volume, and it cannot modify them.
 
-**Every shared volume granted to Immich is mounted into the server container at `/mnt/volumes/<volume id>`**, or at the missing volume's id once Reattach Shared Volume has put it in that volume's place, read-only or writable as the grant says. Nothing has to be switched on in an action: the grant is the switch, and granting, changing, renaming or revoking one restarts the service. A volume that is offline at start is skipped, and the service runs without it.
+**Every shared volume granted to Immich is mounted into the server container at `/mnt/volumes/<logical root>`**, read-only or writable as the grant says. Ordinarily the root is its volume id; a replacement keeps the missing volume's root. A regranted original uses an `original-`-prefixed root instead of displacing its replacement. Nothing has to be switched on in an action: the grant is the switch, and granting, changing, renaming or revoking one restarts the service. A volume that is offline at start is skipped, and the service runs without it.
 
-**The mount path carries the volume's id, not its name.** Immich records absolute paths for every photo, sidecar, import path and exclusion pattern, so a name in the path would change all of them on a rename. With the id, renaming a volume changes nothing Immich recorded. The actions show and accept volumes by name and translate; Immich's own library page and photo details show the id.
+**The mount path carries a stable logical root, not the volume's name.** Immich records absolute paths for every photo, sidecar, import path and exclusion pattern, so a name in the path would change all of them on a rename. Renaming a volume changes nothing Immich recorded. The actions show and accept volumes by name and translate; Immich's own library page and photo details show the logical root.
 
 **A writable grant changes what Immich can do to the files.** It saves a photo's edited date, location, description and rating in an `.xmp` file beside the photo, so those edits last. It also **deletes the file from the volume when the photo is permanently deleted in Immich**. A read-only grant allows neither.
 
@@ -122,13 +122,14 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | `exposedSources`         | **The sole authority** for which dependency volumes get mounted                    |
 | `apiKey`                 | A package-owned Immich API key, in plaintext                                       |
 | `nextcloudUsers`         | Cached usernames for the action's dropdown                                         |
-| `sharedVolumeNames`      | Last observed volume names, by id and by mount id, for Reattach Shared Volume      |
+| `sharedVolumeNames`      | Last observed names by logical root, for Reattach Shared Volume                    |
 | `dependentKeys`          | Which service owns each requested or approved key, by its hash                     |
 | `uploadLocation`         | Desired shared volume id and folder, or null for the `upload` volume               |
 | `uploadApplied`          | The current location of originals                                                  |
 | `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup    |
 | `uploadAdoptionRevision` | Invalidates main on explicit adoption without reacting to ordinary move completion |
-| `volumeAliases`          | Missing volume id to the granted volume mounted at its path                        |
+| `volumeAliases`          | Requested logical-root-to-physical-volume bindings                                |
+| `appliedVolumeAliases`   | Validated bindings used by mounts and library actions                              |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -246,11 +247,12 @@ Creates and removes the Immich libraries that point at those mounted paths.
 
 Mounts a granted volume, typically the copy StartOS restored from a backup with a new id, at the path of a volume Immich no longer has, so the external libraries on the missing volume find their photos again.
 
-- **What it changes:** `volumeAliases` in `store.json`, which restarts the service. Main then mounts the replacement at `/mnt/volumes/<missing id>` instead of `/mnt/volumes/<its own id>`. **Nothing Immich recorded changes**: photo paths, sidecars, checksums, import paths and exclusion patterns all keep the missing volume's id, so every photo keeps its identity, albums, faces and favorites, and every exclusion matches as before.
+- **What it changes:** `volumeAliases` requests a binding in `store.json`. With the API stopped, `before-server` checks that the change would leave no indexed logical root unmounted, including trashed assets. It then advances `appliedVolumeAliases`, which restarts main to mount the replacement at the missing volume's root. **Nothing Immich recorded changes**: photo paths, sidecars, checksums, import paths and exclusion patterns all keep the missing volume's id, so every photo keeps its identity, albums, faces and favorites, and every exclusion matches as before.
 - **Why not the API:** changing a library's import path there makes the next scan trash every photo and import it again under a new asset identity.
-- **Cost:** seconds to choose; a restart to apply. Only while running.
-- **Offered:** a missing volume is any volume id an external library's import paths use that no granted volume is mounted at, labelled by its last observed name (`sharedVolumeNames`, in the package backup) and those libraries' names. A replacement is a granted volume mounted at its own id, not already reattached in place of another, with no library or photo records under its own path, including trash. The choice is checked again when saved.
-- **Reattaching again replaces the earlier choice.** A volume reattached in place of another stays there while both grants hold; if the missing volume is granted again, each mounts at its own id.
+- **Cost:** seconds to choose; startup passes to validate and then remount. Only while running.
+- **Offered:** a missing logical root appears by its last observed name (`sharedVolumeNames`, in the package backup) and the libraries that use it. A replacement is an unreserved grant with no library or photo records under its current root, including trash. Requested and applied bindings both reserve their targets. Import paths are normalized before identifying roots.
+- **A failed check keeps the current mounts and the request.** The API starts on the applied bindings; the **Reattach Shared Volume** health check names conflicting volumes or a query failure. Choose another replacement, or restart to retry. No library paths, checksums or exclusion patterns are rewritten.
+- **Applied bindings survive grant changes.** Regranting the original never switches existing libraries away from their replacement. The original remains available by name at its separate root. To select it again, first revoke the replacement's grant and use Reattach Shared Volume with the unused original; this removes that alias. If the replacement also holds uploaded originals, configure Photo Storage first.
 
 ### Connecting other services (hidden)
 
@@ -291,6 +293,9 @@ Seven checks, and at most four are displayed.
 | `immich-server`   | "Web Interface"  | Port 2283 is listening                           | 40 s  |
 | `shared-volumes`  | "Shared Volumes" | Which granted volumes mounted, at start          | —     |
 | `upload-location` | "Photo Storage"  | Where the originals are, or the move in progress | —     |
+| `volume-reattachment` | "Reattach Shared Volume" | Unapplied request, retaining the current mounts on failure | — |
+
+**Reattach Shared Volume exists only while a request is unapplied.** It reports validation progress or failure and gates nothing. A failure leaves the API on the applied bindings; restart to retry or choose another replacement.
 
 **Photo Storage exists while originals are on a shared volume or being moved.** It reads _loading_ during a move, success naming where they are, and failure with the reason when a move cannot be done or the volume is unusable. When it is the only check shown, Immich has not been started: see [Keeping uploads on a shared volume](#keeping-uploads-on-a-shared-volume).
 
@@ -400,6 +405,7 @@ health_checks:
   - valkey # hidden
   - immich-ml # hidden
   - immich-server # displayed "Web Interface"
+  - volume-reattachment # displayed "Reattach Shared Volume"; only while a requested binding is unapplied
   - upload-location # displayed "Photo Storage"; only while originals are on a shared volume or being moved
   - shared-volumes # displayed "Shared Volumes"; only while a shared volume is granted
 ```
