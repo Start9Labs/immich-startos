@@ -705,7 +705,7 @@ export async function applyVolumeAliases(
   } catch (error) {
     abort.throwIfAborted()
     console.error(
-      `Applying shared volume bindings failed; request retained: ${error}`,
+      `Applying shared volume bindings failed; request retained: ${error instanceof Error ? error.message : String(error)}`,
     )
     return {
       result: 'failure',
