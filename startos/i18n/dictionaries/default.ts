@@ -113,7 +113,7 @@ const dict = {
   'that shared volume is no longer granted': 100,
   'Shared Volumes': 101,
   'Not available: ${names}': 102,
-  'Available under /mnt/volumes: ${names}': 103,
+  'Available: ${names}': 103,
   'Photo Storage Location': 104,
   "Immich's own storage": 105,
   'The shared volume to keep photos and videos on. Only volumes Immich has read/write access to can be chosen; give it access under Shared Volumes in StartOS.': 106,

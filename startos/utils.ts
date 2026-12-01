@@ -23,9 +23,11 @@ export const externalFolderPattern = new RegExp(
   '^(\\.|[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)(/[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|/([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)*/?$',
 )
 
-// Where a shared volume appears in the server container. The path carries the
-// volume's name, so renaming a volume in StartOS moves it.
-export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
+// Where a shared volume appears in the server container. Immich records
+// absolute paths, so the path carries the volume's stable id, never its name.
+export const SHARED_VOLUMES_MOUNTPOINT = '/mnt/volumes' as const
+export const sharedVolumePath = (id: string) =>
+  `${SHARED_VOLUMES_MOUNTPOINT}/${id}`
 export type SharedVolume = { id: string; name: string; mounted: boolean }
 
 export const POSTGRES_PATH = '/var/lib/postgresql' as const
@@ -256,7 +258,7 @@ function sqlLiteral(value: string): string {
 type PgExecSub = {
   execFail(
     cmd: string[],
-    opts?: { env?: Record<string, string>; timeout?: number | null },
+    opts?: { env?: Record<string, string> },
   ): Promise<{ stdout: string | Buffer }>
 }
 
@@ -548,110 +550,6 @@ export async function moveOriginals(
   )
   console.info(`Moved originals: ${root(to)}`)
   settled()
-}
-
-/**
- * Preserves asset identity across granted-volume renames, including unavailable volumes.
- * The rename cursor and path-derived checksums commit with the paths.
- * Exclusion prefixes must match the volume's case and glob escaping.
- * Call with postgres up and the server down.
- *
- * Immich's library API re-imports moved photos under new asset identities.
- * Recheck the asset path/checksum columns, asset_file.path, library path/exclusion
- * arrays and system_metadata on upstream bumps.
- */
-export async function followRenamedVolumes(
-  pgSub: PgExecSub,
-  volumes: SharedVolume[],
-): Promise<void> {
-  const metadataKey = sqlLiteral('startos-shared-volume-names')
-  const stored = await pgSub.execFail(
-    psqlCmd(
-      `SELECT COALESCE((SELECT value FROM system_metadata WHERE key = ${metadataKey}), '{}'::jsonb)`,
-      true,
-    ),
-  )
-  const known: Record<string, string> = JSON.parse(stored.stdout.toString())
-  if (
-    Object.keys(known).length === volumes.length &&
-    volumes.every((v) => known[v.id] === v.name)
-  )
-    return
-
-  const names = Object.fromEntries(volumes.map((v) => [v.id, v.name]))
-  const renames = volumes
-    .filter((v) => known[v.id] && known[v.id] !== v.name)
-    .map((v) => [sharedVolumePath(known[v.id]), sharedVolumePath(v.name)])
-
-  let rewrite = ''
-  if (renames.length) {
-    const matches = (column: string, from: string) =>
-      `${column} = ${sqlLiteral(from)} OR starts_with(${column}, ${sqlLiteral(`${from}/`)})`
-    const affected = (column: string, paths: string[][]) =>
-      paths.map(([from]) => `(${matches(column, from)})`).join(' OR ')
-    // One CASE over every rename, so two volumes that swapped names are both
-    // followed rather than the second undoing the first.
-    const moved = (column: string, paths: string[][]) =>
-      `CASE ${paths
-        .map(
-          ([from, to]) =>
-            `WHEN ${matches(column, from)} THEN ${sqlLiteral(to)} || substr(${column}, char_length(${sqlLiteral(from)}) + 1)`,
-        )
-        .join(' ')} ELSE ${column} END`
-    const escapeGlobPath = (path: string) =>
-      path.replace(/[\\*?[\]{}()!+@|]/g, (character) => `\\${character}`)
-    const globRenames = renames.flatMap(([from, to]) => {
-      const escapedFrom = escapeGlobPath(from)
-      const escapedTo = escapeGlobPath(to)
-      const paths = [[escapedFrom, escapedTo]]
-      if (!/[\\*?[\]{}()]/.test(from) && from !== escapedFrom)
-        paths.push([from, escapedTo])
-      return paths
-    })
-
-    // Temporary checksums occupy 17 bytes, outside Immich's 20-byte SHA-1 namespace.
-    rewrite = `
-      CREATE EXTENSION IF NOT EXISTS pgcrypto;
-      UPDATE asset SET checksum = decode('00', 'hex') || uuid_send(id)
-        WHERE "checksumAlgorithm" = 'sha1-path'
-          AND (${affected('"originalPath"', renames)});
-      UPDATE asset AS a SET "originalPath" = m.path,
-          checksum = CASE WHEN a."checksumAlgorithm" = 'sha1-path'
-            THEN digest(convert_to('path:' || m.path, 'UTF8'), 'sha1')
-            ELSE a.checksum END
-        FROM (SELECT id, ${moved('"originalPath"', renames)} AS path
-              FROM asset WHERE ${affected('"originalPath"', renames)}) AS m
-        WHERE a.id = m.id;
-      UPDATE asset_file SET path = ${moved('path', renames)}
-        WHERE ${affected('path', renames)};
-      UPDATE library SET "importPaths" = ARRAY(
-          SELECT ${moved('p', renames)}
-          FROM unnest("importPaths") WITH ORDINALITY AS t(p, i) ORDER BY i),
-        "exclusionPatterns" = ARRAY(
-          SELECT ${moved('p', globRenames)}
-          FROM unnest("exclusionPatterns") WITH ORDINALITY AS t(p, i) ORDER BY i)
-        WHERE EXISTS (
-          SELECT 1 FROM unnest("importPaths") AS p
-          WHERE ${affected('p', renames)})
-        OR EXISTS (
-          SELECT 1 FROM unnest("exclusionPatterns") AS p
-          WHERE ${affected('p', globRenames)});
-    `
-  }
-
-  await pgSub.execFail(
-    psqlCmd(`
-      BEGIN;
-      ${rewrite}
-      INSERT INTO system_metadata (key, value)
-        VALUES (${metadataKey}, ${sqlLiteral(JSON.stringify(names))}::jsonb)
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
-      COMMIT;
-    `),
-    { timeout: null },
-  )
-  for (const [from, to] of renames)
-    console.info(`Shared volume renamed: ${from} -> ${to}`)
 }
 
 const immichBase = `http://localhost:${uiPort}/api`

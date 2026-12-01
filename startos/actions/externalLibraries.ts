@@ -10,6 +10,7 @@ import {
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   NoAdminError,
+  SHARED_VOLUMES_MOUNTPOINT,
   sharedVolumePath,
 } from '../utils'
 
@@ -38,6 +39,25 @@ const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
   Object.fromEntries(
     (await sdk.getSharedVolumes(effects).once()).map((v) => [v.id, v.name]),
   )
+
+// Custom paths name a shared volume, where Immich's paths carry its id.
+// Paths outside a granted volume pass through unchanged.
+const volumeSegment = new RegExp(`^${SHARED_VOLUMES_MOUNTPOINT}/([^/]+)(/.*)?$`)
+function swapVolumeSegment(path: string, to: Record<string, string>): string {
+  const m = path.match(volumeSegment)
+  const segment = m && to[m[1]]
+  return segment ? `${SHARED_VOLUMES_MOUNTPOINT}/${segment}${m[2] ?? ''}` : path
+}
+const pathByName = (path: string, volumes: Volumes) =>
+  swapVolumeSegment(path, volumes)
+function pathById(path: string, volumes: Volumes): string {
+  const segment = path.match(volumeSegment)?.[1]
+  if (segment && volumes[segment]) return path
+  return swapVolumeSegment(
+    path,
+    Object.fromEntries(Object.entries(volumes).map(([id, name]) => [name, id])),
+  )
+}
 
 const asMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -69,13 +89,14 @@ type SourceValue = z.infer<typeof sourceValue>
 
 function buildImportPaths(source: SourceValue, volumes: Volumes): string[] {
   if (source.selection === 'volume') {
-    const name = volumes[source.value.volume]
-    if (!name) throw new Error(i18n('that shared volume is no longer granted'))
+    const id = source.value.volume
+    if (!volumes[id])
+      throw new Error(i18n('that shared volume is no longer granted'))
     // No folders means the whole volume.
     const folders = source.value.folders.filter(Boolean)
     return folders.length
-      ? folders.map((f) => `${sharedVolumePath(name)}/${f}`)
-      : [sharedVolumePath(name)]
+      ? folders.map((f) => `${sharedVolumePath(id)}/${f}`)
+      : [sharedVolumePath(id)]
   }
   if (source.selection === 'nextexplorer') {
     return source.value.folders
@@ -91,7 +112,7 @@ function buildImportPaths(source: SourceValue, volumes: Volumes): string[] {
     const base = `${NEXTCLOUD_MOUNTPOINT}/data/${source.value.user}/files`
     return source.value.folders.filter(Boolean).map((f) => `${base}/${f}`)
   }
-  return source.value.paths.filter(Boolean)
+  return source.value.paths.filter(Boolean).map((p) => pathById(p, volumes))
 }
 
 function parseSource(
@@ -100,8 +121,8 @@ function parseSource(
   volumes: Volumes,
 ): SourceValue {
   // Wholly one granted volume: either the volume itself or folders inside it.
-  for (const [id, name] of Object.entries(volumes)) {
-    const root = sharedVolumePath(name)
+  for (const id of Object.keys(volumes)) {
+    const root = sharedVolumePath(id)
     if (importPaths.length === 1 && importPaths[0] === root)
       return { selection: 'volume', value: { volume: id, folders: [] } }
     if (
@@ -183,10 +204,15 @@ function parseLibrary(
   volumes: Volumes,
 ): SourceValue {
   const source = parseSource(importPaths, exposed, volumes)
-  return source.selection === 'custom' ||
+  if (
+    source.selection !== 'custom' &&
     source.value.folders.every((folder) => externalFolderPattern.test(folder))
-    ? source
-    : { selection: 'custom', value: { paths: importPaths } }
+  )
+    return source
+  return {
+    selection: 'custom',
+    value: { paths: importPaths.map((p) => pathByName(p, volumes)) },
+  }
 }
 
 // `minLength: null` so a freshly-switched variant starts with zero rows —

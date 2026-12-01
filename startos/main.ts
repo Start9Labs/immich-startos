@@ -13,7 +13,6 @@ import {
   ensureApiKey,
   existingApiKeyIds,
   FILEBROWSER_MOUNTPOINT,
-  followRenamedVolumes,
   getPostgresEnv,
   immichApi,
   LOCAL_ORIGINALS_PATH,
@@ -136,16 +135,15 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const subs = await createCoreSubs(effects, serverMounts)
   const { postgresSub, serverSub } = subs
 
-  // Every granted shared volume is mounted under its name, read-only or
-  // writable as granted. Granting, revoking, renaming or changing one re-runs
-  // main.
+  // Every granted shared volume is mounted under its id, read-only or writable
+  // as granted. Granting, revoking, renaming or changing one re-runs main.
   const granted = await sdk.getSharedVolumes(effects).const()
   const sharedVolumes: SharedVolume[] = []
   // Missing mounts do not suspend Immich's trash retention.
   for (const { id, name, readonly } of granted) {
     const outcome = await serverSub.tryMountSharedVolume({
       id,
-      mountpoint: sharedVolumePath(name),
+      mountpoint: sharedVolumePath(id),
       readonly,
     })
     sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
@@ -161,7 +159,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // folders are about to be mounted over it.
   const uploadRoot = (location: UploadLocation) =>
     location
-      ? `${sharedVolumePath(uploadLabel(location))}/${location.subpath}`
+      ? `${sharedVolumePath(location.volumeId)}/${location.subpath}`
       : uploadTo
         ? LOCAL_ORIGINALS_PATH
         : MEDIA_PATH
@@ -237,9 +235,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         success: i18n('The web interface is ready'),
         failure: i18n('The web interface is not ready'),
       },
-      async (abort) => {
-        await followRenamedVolumes(postgresSub, sharedVolumes)
-        await moveOriginals(
+      (abort) =>
+        moveOriginals(
           effects,
           serverSub,
           {
@@ -250,8 +247,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
           uploadStatus,
           abort,
-        )
-      },
+        ),
     )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.
@@ -417,10 +413,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
                       }
                     : {
                         result: 'success' as const,
-                        message: i18n(
-                          'Available under /mnt/volumes: ${names}',
-                          { names: names(true) },
-                        ),
+                        message: i18n('Available: ${names}', {
+                          names: names(true),
+                        }),
                       }
                 },
               },
