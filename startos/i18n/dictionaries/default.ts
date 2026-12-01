@@ -145,15 +145,12 @@ const dict = {
   'The shared volume the libraries were created on, shown by its last known name and the libraries that use it.': 132,
   'No external library uses a shared volume that Immich no longer has.': 133,
   Replacement: 134,
-  'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes with existing library or asset records, including trash, or queued reattachments are not offered.': 135,
+  'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes Immich already has photos or libraries on, including trashed photos, or that already replace another volume, are not offered.': 135,
   'No granted shared volume is unused. Give Immich access to a fresh restored copy without indexing it first.': 136,
   'Reattach Shared Volume': 137,
   'Point the external libraries on a shared volume Immich no longer has at the volume that replaces it, such as its copy restored from a backup, keeping their albums, people and favorites. Immich restarts to apply it.': 138,
   'Choose a missing volume and an unused, unreserved replacement.': 139,
   'Shared volume names or access changed. Reopen Manage External Libraries before saving.': 140,
-  'Some shared volume reattachments could not be applied. Review the volume grants, then restart Immich to retry or choose another replacement in Reattach Shared Volume. See the service log for details.': 141,
-  'Shared volume reattachment completed': 142,
-  'Reattaching shared volumes': 143,
 } as const
 
 /**

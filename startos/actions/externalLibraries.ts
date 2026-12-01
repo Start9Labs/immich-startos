@@ -12,6 +12,7 @@ import {
   NoAdminError,
   SHARED_VOLUMES_MOUNTPOINT,
   sharedVolumePath,
+  sharedVolumeRoots,
   splitSharedVolumePath,
 } from '../utils'
 
@@ -34,11 +35,14 @@ type ExposedSources =
   | null
   | undefined
 
-// Granted shared volumes, id to name.
+// Granted shared volumes, the id their mount path carries to name.
 type Volumes = Record<string, string>
 const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
   Object.fromEntries(
-    (await sdk.getSharedVolumes(effects).once()).map((v) => [v.id, v.name]),
+    sharedVolumeRoots(
+      await sdk.getSharedVolumes(effects).once(),
+      (await storeJson.read((s) => s.volumeAliases).once()) ?? {},
+    ).map((v) => [v.root, v.name]),
   )
 
 // Custom paths name a shared volume, where Immich's paths carry its id.

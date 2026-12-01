@@ -18,15 +18,14 @@ import {
   LOCAL_ORIGINALS_PATH,
   MEDIA_PATH,
   moveOriginals,
-  reattachVolumes,
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   ORIGINALS_FOLDERS,
   sameLocation,
   SharedVolume,
   sharedVolumePath,
+  sharedVolumeRoots,
   UploadStatus,
-  VolumeReattachmentStatus,
   withAdminApiKey,
   withDependentKeyLock,
 } from './utils'
@@ -43,6 +42,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       smtp: s.smtp,
       uploadLocation: s.uploadLocation,
       uploadAdoptionRevision: s.uploadAdoptionRevision,
+      volumeAliases: s.volumeAliases,
     }))
     .const(effects)
   if (!store) throw new Error('store.json not found')
@@ -137,26 +137,35 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const subs = await createCoreSubs(effects, serverMounts)
   const { postgresSub, serverSub } = subs
 
-  // Every granted shared volume is mounted under its id, read-only or writable
-  // as granted. Granting, revoking, renaming or changing one re-runs main.
-  const granted = await sdk.getSharedVolumes(effects).const()
+  // Every granted shared volume is mounted under its root id, read-only or
+  // writable as granted. Granting, revoking, renaming or changing one re-runs
+  // main.
+  const granted = sharedVolumeRoots(
+    await sdk.getSharedVolumes(effects).const(),
+    store.volumeAliases,
+  )
   await storeJson.update(effects, (store) =>
     store
       ? {
           ...store,
           sharedVolumeNames: {
             ...store.sharedVolumeNames,
-            ...Object.fromEntries(granted.map((v) => [v.id, v.name])),
+            ...Object.fromEntries(
+              granted.flatMap((v) => [
+                [v.id, v.name],
+                [v.root, v.name],
+              ]),
+            ),
           },
         }
       : null,
   )
   const sharedVolumes: SharedVolume[] = []
   // Missing mounts do not suspend Immich's trash retention.
-  for (const { id, name, readonly } of granted) {
+  for (const { id, root, name, readonly } of granted) {
     const outcome = await serverSub.tryMountSharedVolume({
       id,
-      mountpoint: sharedVolumePath(id),
+      mountpoint: sharedVolumePath(root),
       readonly,
     })
     sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
@@ -172,7 +181,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // folders are about to be mounted over it.
   const uploadRoot = (location: UploadLocation) =>
     location
-      ? `${sharedVolumePath(location.volumeId)}/${location.subpath}`
+      ? `${sharedVolumePath(volumeOf(location)?.root ?? location.volumeId)}/${location.subpath}`
       : uploadTo
         ? LOCAL_ORIGINALS_PATH
         : MEDIA_PATH
@@ -237,13 +246,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
   const uploadStatus: UploadStatus = { result: 'loading', message: '' }
-  const hasReattachments = Boolean(
-    await storeJson.read((s) => s.volumeReattachments.length).once(),
-  )
-  const reattachmentStatus: VolumeReattachmentStatus = {
-    result: 'loading',
-    message: i18n('Reattaching shared volumes'),
-  }
 
   return (
     buildCoreDaemons(
@@ -255,12 +257,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         success: i18n('The web interface is ready'),
         failure: i18n('The web interface is not ready'),
       },
-      async (abort) => {
-        Object.assign(
-          reattachmentStatus,
-          await reattachVolumes(effects, postgresSub, granted.map((v) => v.id)),
-        )
-        await moveOriginals(
+      (abort) =>
+        moveOriginals(
           effects,
           serverSub,
           {
@@ -271,8 +269,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
           uploadStatus,
           abort,
-        )
-      },
+        ),
     )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.
@@ -402,18 +399,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: ['immich-server'],
       })
-      .addHealthCheck('volume-reattachment', () =>
-        hasReattachments
-          ? {
-              ready: {
-                display: i18n('Reattach Shared Volume'),
-                gracePeriod: 0,
-                fn: () => ({ ...reattachmentStatus }),
-              },
-              requires: [],
-            }
-          : null,
-      )
       .addHealthCheck('upload-location', () =>
         uploadTo || moving
           ? {

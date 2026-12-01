@@ -51,11 +51,9 @@ const shape = z.looseObject({
   // An active transfer owns its destination until its applied state is durable.
   uploadTransfer,
   uploadAdoptionRevision: z.number().int().nonnegative().catch(0),
-  // Volume ids whose records the next start moves to another volume's id
-  // (Reattach Shared Volume). Main reads it once: clearing it restarts nothing.
-  volumeReattachments: z
-    .array(z.looseObject({ from: z.string(), to: z.string() }))
-    .catch([]),
+  // Missing volume id to the granted volume mounted at its path, set by
+  // Reattach Shared Volume.
+  volumeAliases: z.record(z.string(), z.string()).catch({}),
   // A null keyId is a request the user has not yet approved.
   dependentKeys: z.array(dependentKey).catch([]),
   // Superseded by `exposedSources`; read only by 3.1.0:1's migration.
