@@ -140,6 +140,16 @@ const dict = {
   "Where Immich keeps the photos and videos uploaded to it, such as your phone's backups.\n- Immich's own storage: on your server's internal storage, included in Immich's backups.\n- Shared volume: in a folder on a StartOS shared volume, such as an external drive. Not included in Immich's backups; back the volume up on its own.": 127,
   "Leave this off to have Immich move your photos and videos into the folder. Turn it on only when the folder already holds this Immich's photos and videos, for example after restoring Immich from a backup onto a new server and attaching the drive. Immich uses the folder as it is; this does not verify that every photo is present.": 128,
   'A photo storage move is in progress. Let it finish before changing the location or adopting a folder.': 129,
+  'Used by ${libraries}': 130,
+  'Missing Volume': 131,
+  'The shared volume the libraries were created on, shown by the libraries that use it.': 132,
+  'No external library uses a shared volume that Immich no longer has.': 133,
+  Replacement: 134,
+  'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes an external library already uses are not offered.': 135,
+  'No granted shared volume is free to take its place. Give Immich access to the restored volume in StartOS, without adding a library on it.': 136,
+  'Reattach Shared Volume': 137,
+  'Point the external libraries on a shared volume Immich no longer has at the volume that replaces it, such as its copy restored from a backup, keeping their albums, people and favorites. Immich restarts to apply it.': 138,
+  'Choose a volume Immich no longer has, and a granted volume no external library uses yet.': 139,
 } as const
 
 /**

@@ -18,6 +18,7 @@ import {
   LOCAL_ORIGINALS_PATH,
   MEDIA_PATH,
   moveOriginals,
+  reattachVolumes,
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   ORIGINALS_FOLDERS,
@@ -235,8 +236,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
         success: i18n('The web interface is ready'),
         failure: i18n('The web interface is not ready'),
       },
-      (abort) =>
-        moveOriginals(
+      async (abort) => {
+        await reattachVolumes(
+          effects,
+          postgresSub,
+          granted.map((v) => v.id),
+        )
+        await moveOriginals(
           effects,
           serverSub,
           {
@@ -247,7 +253,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
           uploadStatus,
           abort,
-        ),
+        )
+      },
     )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.

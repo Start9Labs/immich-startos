@@ -12,11 +12,12 @@ import {
   NoAdminError,
   SHARED_VOLUMES_MOUNTPOINT,
   sharedVolumePath,
+  splitSharedVolumePath,
 } from '../utils'
 
 const { InputSpec, Value, List, Variants } = sdk
 
-type ImmichLibrary = {
+export type ImmichLibrary = {
   id: string
   ownerId: string
   name: string
@@ -42,16 +43,15 @@ const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
 
 // Custom paths name a shared volume, where Immich's paths carry its id.
 // Paths outside a granted volume pass through unchanged.
-const volumeSegment = new RegExp(`^${SHARED_VOLUMES_MOUNTPOINT}/([^/]+)(/.*)?$`)
 function swapVolumeSegment(path: string, to: Record<string, string>): string {
-  const m = path.match(volumeSegment)
-  const segment = m && to[m[1]]
-  return segment ? `${SHARED_VOLUMES_MOUNTPOINT}/${segment}${m[2] ?? ''}` : path
+  const split = splitSharedVolumePath(path)
+  const segment = split && to[split.segment]
+  return segment ? `${SHARED_VOLUMES_MOUNTPOINT}/${segment}${split.rest}` : path
 }
 const pathByName = (path: string, volumes: Volumes) =>
   swapVolumeSegment(path, volumes)
 function pathById(path: string, volumes: Volumes): string {
-  const segment = path.match(volumeSegment)?.[1]
+  const segment = splitSharedVolumePath(path)?.segment
   if (segment && volumes[segment]) return path
   return swapVolumeSegment(
     path,

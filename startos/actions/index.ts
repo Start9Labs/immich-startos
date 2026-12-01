@@ -8,11 +8,13 @@ import { approveAccess } from './approveAccess'
 import { revokeAccess } from './revokeAccess'
 import { primaryUrl } from '../primaryUrl'
 import { setUploadLocation } from './setUploadLocation'
+import { reattachVolume } from './reattachVolume'
 
 export const actions = sdk.Actions.of()
   .addAction(resetAdminPassword)
   .addAction(connectSources)
   .addAction(externalLibraries)
+  .addAction(reattachVolume)
   .addAction(configureSmtp)
   .addAction(requestAccess)
   .addAction(approveAccess)

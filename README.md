@@ -127,6 +127,7 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | `uploadApplied`          | The current location of originals                                                  |
 | `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup    |
 | `uploadAdoptionRevision` | Invalidates main on explicit adoption without reacting to ordinary move completion |
+| `volumeReattachments`    | Pending Reattach Shared Volume requests: missing volume id to replacement id       |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -240,6 +241,26 @@ Creates and removes the Immich libraries that point at those mounted paths.
 - **Rows are applied independently.** A row Immich rejects — usually an import path whose source was disconnected — leaves the other rows and the deletions applied, and the error names the libraries that failed.
 - Nextcloud users are offered from a cached list, because the action cannot see the mount itself.
 
+### External Libraries — Reattach Shared Volume
+
+Points the external libraries on a shared volume Immich no longer has at the granted volume that replaces it, typically the copy StartOS restored from a backup, which has a new id.
+
+- **What it changes:** Immich's own records, **directly in PostgreSQL**, on the restart it triggers. The `before-server` oneshot rewrites the `/mnt/volumes/<missing id>` prefix to `/mnt/volumes/<replacement id>` in one transaction, before the server starts:
+
+  | Table        | Column              | Holds                                                  |
+  | ------------ | ------------------- | ------------------------------------------------------ |
+  | `asset`      | `originalPath`      | Each photo's and video's file                          |
+  | `asset`      | `checksum`          | SHA-1 of `path:<originalPath>`, for `sha1-path` assets |
+  | `asset_file` | `path`              | Sidecar `.xmp` files saved beside a photo              |
+  | `library`    | `importPaths`       | The folders each external library scans                |
+  | `library`    | `exclusionPatterns` | Patterns starting with the missing volume's path       |
+
+- **Why not the API:** changing a library's import path there makes the next scan trash every photo and import it again under a new asset identity, without its albums, faces or favorites. The rewrite keeps every identity.
+- **Cost:** seconds to choose; a restart to apply. Only while running.
+- **Offered:** a missing volume is any volume id an external library's import paths use that Immich is not granted, labelled by those libraries' names. A replacement is any granted volume no external library uses yet.
+- **Safe to retry.** A request runs only from an ungranted id to a granted one, so replaying a committed rewrite changes nothing. A request no longer valid when Immich starts is dropped, and a failed rewrite changes nothing; the service log records either.
+- Checksums use PostgreSQL's `pgcrypto` extension, created on first use.
+
 ### Connecting other services (hidden)
 
 **A service that depends on Immich uses an account only after you approve it.** It generates its own API key and sends only the key's SHA-256; Immich never holds a usable secret.
@@ -302,7 +323,7 @@ Mixed, and the exclusion is the important part.
 - **`upload` and `startos` are copied wholesale** — every photo and video you have uploaded, plus the package's own state.
 - **Originals kept on a shared volume are not in this backup.** With Set Photo Storage Location pointing at a shared volume, the backup holds the database, thumbnails and settings but not the photos and videos themselves. Back the volume up on its own, and restore both: a restore of Immich alone gives a library whose photos are all missing. On another server the volume has a new id, so after restoring, run the action with "the photos are already there" switched on.
 - **`model-cache` is excluded.** The models are re-downloadable, and including them would add gigabytes to every backup for nothing.
-- **External library files are never in this backup.** They live on the source service's volume, and that service backs them up; a shared volume is backed up on its own.
+- **External library files are never in this backup.** They live on the source service's volume, and that service backs them up; a shared volume is backed up on its own. A shared volume restored on another server has a new id: grant it to Immich and run Reattach Shared Volume before adding any library on it.
 
 **Expect this backup to be large** — it is the whole photo library. Restore returns the library, the database and the settings; the ML models re-download on first use.
 
@@ -324,7 +345,7 @@ Mixed, and the exclusion is the important part.
 14. **Immich is down while originals are moved**, and does not run at all without the volume they are on.
 15. **Originals on a shared volume are not in Immich's StartOS backup.**
 16. **Immich's own library settings show a shared volume by its id**, as `/mnt/volumes/<volume id>`. Manage External Libraries shows it by name.
-17. **A restored shared volume is a new volume with a new id**, so external libraries on the original no longer find their photos. Recreate them on the restored volume; this loses album membership, favorites and face assignments for those photos.
+17. **A restored shared volume is a new volume with a new id.** External libraries on the original find their photos again only after Reattach Shared Volume points them at it.
 18. **Offline photos can lose their Immich records after trash retention expires.** The originals remain, but re-importing does not restore their album membership, favorites or face assignments.
 
 ---
@@ -375,6 +396,7 @@ actions:
   - reset-admin-password # only-running
   - connect-sources # External Libraries group
   - external-libraries # External Libraries group; only-running
+  - reattach-shared-volume # External Libraries group; only-running; rewrites a missing volume id at the next start
   - set-upload-location # Storage group; moves originals at the next start
   - request-access # hidden; dependent services only
   - approve-access # hidden; user only, through its task; only-running

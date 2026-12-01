@@ -28,6 +28,15 @@ export const externalFolderPattern = new RegExp(
 export const SHARED_VOLUMES_MOUNTPOINT = '/mnt/volumes' as const
 export const sharedVolumePath = (id: string) =>
   `${SHARED_VOLUMES_MOUNTPOINT}/${id}`
+// Null for a path outside every shared volume.
+export function splitSharedVolumePath(
+  path: string,
+): { segment: string; rest: string } | null {
+  const m = path.match(
+    new RegExp(`^${SHARED_VOLUMES_MOUNTPOINT}/([^/]+)(/.*)?$`),
+  )
+  return m ? { segment: m[1], rest: m[2] ?? '' } : null
+}
 export type SharedVolume = { id: string; name: string; mounted: boolean }
 
 export const POSTGRES_PATH = '/var/lib/postgresql' as const
@@ -258,7 +267,7 @@ function sqlLiteral(value: string): string {
 type PgExecSub = {
   execFail(
     cmd: string[],
-    opts?: { env?: Record<string, string> },
+    opts?: { env?: Record<string, string>; timeout?: number | null },
   ): Promise<{ stdout: string | Buffer }>
 }
 
@@ -550,6 +559,97 @@ export async function moveOriginals(
   )
   console.info(`Moved originals: ${root(to)}`)
   settled()
+}
+
+// One transaction moving every path under each pair's first root to its second.
+function reattachSql(pairs: [string, string][]): string {
+  const under = (column: string, from: string) =>
+    `(lower(${column}) = lower(${sqlLiteral(from)}) OR lower(left(${column}, char_length(${sqlLiteral(`${from}/`)}))) = lower(${sqlLiteral(`${from}/`)}))`
+  const affected = (column: string) =>
+    pairs.map(([from]) => under(column, from)).join(' OR ')
+  const moved = (column: string) =>
+    `CASE ${pairs
+      .map(
+        ([from, to]) =>
+          `WHEN ${under(column, from)} THEN ${sqlLiteral(to)} || substr(${column}, char_length(${sqlLiteral(from)}) + 1)`,
+      )
+      .join(' ')} ELSE ${column} END`
+  const inOrder = (column: string) =>
+    `ARRAY(SELECT ${moved('p')} FROM unnest(${column}) WITH ORDINALITY AS t(p, i) ORDER BY i)`
+  const mentions = (column: string) =>
+    `EXISTS (SELECT 1 FROM unnest(${column}) AS p WHERE ${affected('p')})`
+
+  return `
+      BEGIN;
+      CREATE EXTENSION IF NOT EXISTS pgcrypto;
+      UPDATE asset AS a SET "originalPath" = m.path,
+          checksum = CASE WHEN a."checksumAlgorithm" = 'sha1-path'
+            THEN digest(convert_to('path:' || m.path, 'UTF8'), 'sha1')
+            ELSE a.checksum END
+        FROM (SELECT id, ${moved('"originalPath"')} AS path
+              FROM asset WHERE ${affected('"originalPath"')}) AS m
+        WHERE a.id = m.id;
+      UPDATE asset_file SET path = ${moved('path')}
+        WHERE ${affected('path')};
+      UPDATE library SET
+          "importPaths" = ${inOrder('"importPaths"')},
+          "exclusionPatterns" = ${inOrder('"exclusionPatterns"')}
+        WHERE ${mentions('"importPaths"')} OR ${mentions('"exclusionPatterns"')};
+      COMMIT;
+  `
+}
+
+/**
+ * Moves Immich's records under each pending reattachment's missing volume to
+ * its replacement, keeping asset identities, then clears the pending list.
+ * A reattachment runs only from an ungranted id to a granted one, so replaying
+ * a committed one changes nothing.
+ * Call with postgres up and the server down.
+ *
+ * Immich's library API re-imports moved photos under new asset identities.
+ * Recheck asset.originalPath, asset.checksum for 'sha1-path' assets,
+ * asset_file.path and library.importPaths/exclusionPatterns on upstream bumps.
+ */
+export async function reattachVolumes(
+  effects: T.Effects,
+  pgSub: PgExecSub,
+  granted: string[],
+): Promise<void> {
+  const pending =
+    (await storeJson.read((s) => s.volumeReattachments).once()) ?? []
+  if (!pending.length) return
+
+  const valid = pending.filter(
+    (r) => !granted.includes(r.from) && granted.includes(r.to),
+  )
+  for (const r of pending)
+    if (!valid.includes(r))
+      console.error(`Shared volume reattachment dropped: ${r.from} -> ${r.to}`)
+
+  if (valid.length) {
+    const pairs: [string, string][] = valid.map((r) => [
+      sharedVolumePath(r.from),
+      sharedVolumePath(r.to),
+    ])
+    try {
+      await pgSub.execFail(psqlCmd(reattachSql(pairs)), { timeout: null })
+      for (const [from, to] of pairs)
+        console.info(`Shared volume reattached: ${from} -> ${to}`)
+    } catch (e) {
+      console.error(`Reattaching shared volumes failed; nothing changed: ${e}`)
+    }
+  }
+
+  await storeJson.update(effects, (store) =>
+    store
+      ? {
+          ...store,
+          volumeReattachments: store.volumeReattachments.filter(
+            (r) => !pending.some((p) => p.from === r.from && p.to === r.to),
+          ),
+        }
+      : null,
+  )
 }
 
 const immichBase = `http://localhost:${uiPort}/api`

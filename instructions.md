@@ -71,7 +71,7 @@ Things to know:
 
 - **Every Immich administrator can read the whole volume**, not only the folders you list.
 - **Renaming a volume in StartOS changes nothing in Immich.** Immich knows each volume by a fixed id, which is what its own library settings show in place of the name. Manage External Libraries shows the name.
-- **A volume restored from a backup is a new volume.** Libraries on the original don't find their photos on the restored copy; recreate them there. Their photos come back without their albums, people or favorites.
+- **A volume restored from a backup is a new volume.** Give Immich access to it, then run **Reattach Shared Volume**: pick the missing volume (shown by its libraries' names) and the restored one. Immich restarts and finds the photos again with their albums, people and favorites. Don't add a library on the restored volume first.
 - **If a volume is offline** — an unplugged drive, a network share that is down — Immich keeps running and the **Shared Volumes** health check names what is missing. A library scan moves its photos to Immich's trash marked offline. Restart Immich when the volume is back and scan its library again **before the trash retention period expires** to restore those records. Otherwise Immich permanently removes their records, including album membership, favorites and face assignments; the source files remain. Disabling trash allows this cleanup on the next deletion check. The same limit applies after revoking a grant.
 - **A backup of Immich does not include shared volumes.** Back the volume up on its own.
 - This is for photos that already live on the volume. To have Immich keep what you upload there too, see [Keeping your photos on a shared volume](#keeping-your-photos-on-a-shared-volume) above.
