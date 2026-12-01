@@ -1,6 +1,10 @@
 import { T, utils } from '@start9labs/start-sdk'
 import { createHash, randomBytes } from 'crypto'
-import { DependentKey, storeJson } from './fileModels/store.json'
+import {
+  DependentKey,
+  storeJson,
+  UploadLocation,
+} from './fileModels/store.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
 
@@ -135,7 +139,7 @@ export function buildCoreDaemons(
   subs: CoreSubs,
   postgresEnv: Awaited<ReturnType<typeof getPostgresEnv>>,
   serverReadyDisplay: { name: string; success: string; failure: string } | null,
-  beforeServer?: () => Promise<void>,
+  beforeServer?: (abort: AbortSignal) => Promise<void>,
 ) {
   return sdk.Daemons.of(effects)
     .addDaemon('postgres', {
@@ -210,8 +214,8 @@ export function buildCoreDaemons(
       // Immich has recorded can be rewritten without it reading them halfway.
       subcontainer: subs.postgresSub,
       exec: {
-        fn: async () => {
-          await beforeServer?.()
+        fn: async (_, abort) => {
+          await beforeServer?.(abort)
           return null
         },
       },
@@ -333,6 +337,145 @@ export async function enforceSystemConfigDefaults(
            || '{"enabled":false}'::jsonb)${backupMerge}
   `
   await pgSub.execFail(psqlCmd(sql), pgEnv ? { env: pgEnv } : undefined)
+}
+
+// Immich's media folder, and the two folders in it that hold originals. Only
+// these two move to a shared volume: thumbnails, transcodes, profile pictures
+// and Immich's own database dumps stay on the `upload` volume.
+export const MEDIA_PATH = '/usr/src/app/upload' as const
+export const ORIGINALS_FOLDERS = ['library', 'upload'] as const
+// The `upload` volume a second time, mounted while originals are being moved
+// onto a shared volume: the shared folders are mounted over MEDIA_PATH's, which
+// hides what is to be moved.
+export const LOCAL_ORIGINALS_PATH = '/mnt/startos-upload' as const
+
+export const sameLocation = (a: UploadLocation, b: UploadLocation) =>
+  a?.volumeId === b?.volumeId && a?.subpath === b?.subpath
+
+export type UploadStatus = {
+  result: 'loading' | 'success' | 'failure'
+  message: string
+}
+
+// Copies both originals folders from $1 to $2, checks that every source file
+// arrived with its size, and only then empties the source. Safe to run again
+// after an interruption at any point: a marker in the destination records that
+// a move into it is under way, which is also what tells a half-finished move
+// from a folder that already held somebody's files.
+const MOVE_ORIGINALS = `
+set -e
+SRC="$1"; DST="$2"; MARK="$DST/.startos-moving"
+list() { (cd "$1" && find . -type f -printf '%s %p\\n' | sort); }
+mkdir -p "$DST"
+if [ ! -e "$MARK" ]; then
+  for f in ${ORIGINALS_FOLDERS.join(' ')}; do
+    if [ -d "$DST/$f" ] && [ -n "$(find "$DST/$f" -mindepth 1 ! -name .immich -print -quit)" ]; then
+      echo NOT_EMPTY; exit 3
+    fi
+  done
+fi
+if [ "$(df --output=source "$SRC" | tail -1)" != "$(df --output=source "$DST" | tail -1)" ]; then
+  need=$(for f in ${ORIGINALS_FOLDERS.join(' ')}; do find "$SRC/$f" -type f -printf '%s\\n' 2>/dev/null; done | awk '{s+=$1} END {printf "%.0f", s}')
+  avail=$(df -B1 --output=avail "$DST" | tail -1 | tr -d ' ')
+  if [ "$need" -gt "$avail" ]; then echo "NO_SPACE $need $avail"; exit 4; fi
+fi
+: > "$MARK"
+for f in ${ORIGINALS_FOLDERS.join(' ')}; do
+  mkdir -p "$SRC/$f" "$DST/$f"
+  cp -R --preserve=mode,timestamps "$SRC/$f/." "$DST/$f/"
+  list "$SRC/$f" > /tmp/startos-src; list "$DST/$f" > /tmp/startos-dst
+  if [ -n "$(comm -23 /tmp/startos-src /tmp/startos-dst | head -1)" ]; then echo MISMATCH; exit 5; fi
+done
+sync
+for f in ${ORIGINALS_FOLDERS.join(' ')}; do find "$SRC/$f" -mindepth 1 -delete; done
+rm -f "$MARK" /tmp/startos-src /tmp/startos-dst
+echo MOVED
+`
+
+type ExecSub = {
+  exec(
+    cmd: string[],
+    opts?: { timeout?: number | null; abort?: AbortController },
+  ): Promise<{
+    exitCode: number | null
+    stdout: string | Buffer
+    stderr: string | Buffer
+  }>
+}
+
+/**
+ * Moves the originals from where they are (`uploadApplied`) to where the user
+ * wants them (`uploadLocation`), then records the new place. Call it in the
+ * server's subcontainer with the server down. Throws when the move cannot be
+ * done, which keeps the server from starting on an empty or half-filled folder;
+ * the oneshot it runs in is retried, so freeing space is enough to continue.
+ */
+export async function moveOriginals(
+  effects: T.Effects,
+  serverSub: ExecSub,
+  move: {
+    from: UploadLocation
+    to: UploadLocation
+    // The container path of a location's folder.
+    root: (location: UploadLocation) => string
+    // What to call a location in a message.
+    label: (location: UploadLocation) => string
+  },
+  status: UploadStatus,
+  abort: AbortSignal,
+): Promise<void> {
+  const { from, to, root, label } = move
+  const settled = () => {
+    status.result = 'success'
+    status.message = i18n('Photos and videos are stored on ${name}', {
+      name: label(to),
+    })
+  }
+  if (sameLocation(from, to)) return settled()
+
+  status.result = 'loading'
+  status.message = i18n(
+    'Moving your photos and videos to ${name}. Immich starts when this is done; a large library can take hours.',
+    { name: label(to) },
+  )
+  console.info(`Moving originals: ${root(from)} -> ${root(to)}`)
+  // Stopping the service stops the copy; the next start picks it up again.
+  const controller = new AbortController()
+  abort.addEventListener('abort', () => controller.abort())
+  const res = await serverSub.exec(
+    ['sh', '-c', MOVE_ORIGINALS, 'move-originals', root(from), root(to)],
+    { timeout: null, abort: controller },
+  )
+  const out = res.stdout.toString().trim().split('\n').pop() ?? ''
+  if (res.exitCode !== 0 || out !== 'MOVED') {
+    const gib = (bytes: string) => (Number(bytes) / 2 ** 30).toFixed(1)
+    const [code, need, avail] = out.split(' ')
+    status.result = 'failure'
+    status.message =
+      code === 'NOT_EMPTY'
+        ? i18n(
+            'The folder chosen on ${name} already has photos in it, so nothing was moved. Run Set Photo Storage Location and choose an empty folder.',
+            { name: label(to) },
+          )
+        : code === 'NO_SPACE'
+          ? i18n(
+              '${name} has ${avail} GiB free and your photos and videos need ${need} GiB, so nothing was moved. Free up space, or run Set Photo Storage Location to choose another place.',
+              { name: label(to), avail: gib(avail), need: gib(need) },
+            )
+          : i18n(
+              'Moving your photos and videos to ${name} failed, and Immich will try again. Nothing has been removed from where they were. The service log has the details.',
+              { name: label(to) },
+            )
+    console.error(
+      `Moving originals failed (${res.exitCode}): ${out} ${res.stderr.toString().trim()}`,
+    )
+    throw new Error(status.message)
+  }
+  await storeJson.update(effects, (store) =>
+    store ? { ...store, uploadApplied: to } : null,
+  )
+  console.info(`Moved originals: ${root(from)} -> ${root(to)}`)
+  settled()
 }
 
 /**

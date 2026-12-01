@@ -7,7 +7,7 @@
 ## What you get on StartOS
 
 - A full Immich stack — the Immich server, its machine-learning sidecar, a Postgres database with the vector extensions Immich needs, and a Valkey cache — exposed as the **Web UI** interface.
-- Photo and video storage on a dedicated `upload` volume, included in StartOS backups (the database is captured separately via `pg_dump`).
+- Photo and video storage on a dedicated `upload` volume, included in StartOS backups (the database is captured separately via `pg_dump`) — or, if you choose, on a StartOS **shared volume** such as an external drive.
 - A hardware-acceleration variant (`generic`, `cuda`, `rocm`, `openvino`) chosen **automatically** by StartOS from the GPU it detects — there is no manual picker. NVIDIA GPUs get `cuda`, discrete AMD GPUs get `rocm`, Intel GPUs get `openvino`, and everything else gets the CPU-only `generic`. **Integrated AMD graphics (such as the Radeon 680M in many Ryzen mini-PCs and laptops) deliberately get `generic`, not `rocm`** — ROCm is unreliable on integrated GPUs and would leave machine learning broken. **NVIDIA acceleration also depends on your StartOS image:** the `cuda` variant is used only when StartOS was installed from a `-nvidia` image (which ships the NVIDIA driver); on the standard or `-nonfree` images an NVIDIA card isn't detected and Immich uses `generic`. Immich's machine-learning features (smart search, facial recognition) need a modern CPU — `x86-64-v2` on x86 servers, or any `aarch64` board. On older x86 hardware the machine-learning container won't start, but the rest of Immich keeps working. Immich is resource-intensive: expect substantial CPU and RAM use while it indexes your photo library for the first time.
 - Photos you already keep on a StartOS **shared volume** can be shown in Immich without copying them.
 - Optional integration with **NextExplorer**, **FileBrowser Quantum** and **Nextcloud** as sources for external photo libraries.
@@ -22,12 +22,13 @@
 
 ### Actions
 
-Saving **Set Primary URL**, **Configure SMTP**, or **Connect Photo Sources** restarts Immich automatically to apply the change, so it will be briefly unavailable; if Immich is stopped, the change applies the next time you start it. **Manage External Libraries** and **Reset Admin Password** take effect right away, with no restart.
+Saving **Set Primary URL**, **Configure SMTP**, **Set Photo Storage Location**, or **Connect Photo Sources** restarts Immich automatically to apply the change, so it will be briefly unavailable; if Immich is stopped, the change applies the next time you start it. **Manage External Libraries** and **Reset Admin Password** take effect right away, with no restart.
 
 - **Set Primary URL** — pick which Immich URL is advertised as the external domain in public share links. If the URL you previously chose is later removed (for example, you disable Tor), Immich raises a critical task asking you to pick a new one. If only its port or scheme changes, Immich follows it.
 - **Configure SMTP** — turn on email notifications for password resets, album invitations, and the like. You can use StartOS's system SMTP, supply your own credentials, or leave SMTP disabled.
 - **Connect Photo Sources** — choose whether Immich is allowed to read files from **NextExplorer**, **FileBrowser Quantum** and/or **Nextcloud** (the source service must be installed). Turning a source on mounts its files into Immich read-only so they can be used as an external library. This is separate from creating a library on purpose: once a source is connected, any Immich administrator can add their own external library against it from inside Immich (Administration → Libraries) and choose which user owns it — which is how you give another user a library of their own, or set one up without the admin having one. Turning a source back off removes the mount but does not delete any library that used it.
 - **Manage External Libraries** — a live editor over Immich's external libraries (available only while Immich is running). It shows the libraries Immich actually has — including any you created in Immich's own admin UI — and changes you make here are applied straight to Immich: adding a row creates a library, editing a row updates it, and **removing a row deletes that library from Immich** (its photo records, not your source files). For each library pick the **Immich User** that owns it from the dropdown (the user whose timeline the photos appear in; defaults to the admin — this can't be changed after the library is created), a **Name**, and the **Source**. The source is a **Shared volume** (give Immich access to it first, see below; pick the volume and list folders in it, or leave the list empty for the whole volume), or **NextExplorer**, **FileBrowser Quantum** or **Nextcloud** (connect it first with Connect Photo Sources; for NextExplorer, start each folder with the drive name, e.g. `Files/Photos`; for Nextcloud, also pick the user whose files to read from the dropdown) with a list of one or more **folders**, or **Custom paths** for libraries that span several Nextcloud users, mix sources, or use other paths. Note: the Immich User is _who sees the photos_, while the Nextcloud user is _whose files are read_ — they can differ. Every library Immich has is shown here, including ones you set up in Immich's own UI, so you can manage them from either place.
+- **Set Photo Storage Location** — choose whether the photos and videos uploaded to Immich, such as your phone's backups, are kept on Immich's own storage or on a shared volume. See [Keeping your photos on a shared volume](#keeping-your-photos-on-a-shared-volume).
 - **Reset Admin Password** — generate a new random password for the administrator account and display it once. It asks for confirmation first, since the current password stops working. Use this to rotate the password or recover if you've lost it.
 
 ### Connecting other services
@@ -35,6 +36,25 @@ Saving **Set Primary URL**, **Configure SMTP**, or **Connect Photo Sources** res
 When another service requests access to Immich, open the **Approve Access** task in Immich. Review the requesting service and its permissions, then choose the Immich account it may use or select **Deny**. A request marked **can change photos** also lets the service change the dates, locations and other details of any photo or video in that account, and archive or hide them, which Immich cannot undo. Permissions are approved together, not individually. If the request changes while the form is open, reopen the task before approving it.
 
 Approved keys appear under **Account Settings → API Keys** in the chosen Immich account, named `StartOS: <service id>`. Revoke a key there to stop its access. An account marked **has a key from** a service is already connected to it, and approving another request from that service for the same account replaces its key. Disconnecting from the other service should revoke its key too; if an uninstalled service leaves a key behind, Immich removes it the next time it starts.
+
+### Keeping your photos on a shared volume
+
+Photos and videos you upload — from the phone app's backup or the browser — are kept on your server's internal storage unless you say otherwise. To keep them on a shared volume instead, for example a large external drive:
+
+1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
+2. Give Immich **Read/write** access to it, either there or on this service's **Shared Volumes** tab.
+3. Run **Set Photo Storage Location**, choose **Shared volume**, pick the volume, and keep or change the folder (default `immich`). The folder must be empty.
+
+Immich restarts and **moves the photos and videos it already has** to the new place before it comes back. The same happens in the other direction if you later switch back to Immich's own storage, or to a different volume.
+
+Things to know:
+
+- **Immich is unavailable during the move**, which can take hours for a large library. The **Photo Storage** health check says when it is moving and when it is done. Do not unplug the drive or shut the server down before then. If the move is interrupted anyway, nothing is lost: it starts again the next time Immich starts.
+- **The new place needs enough free space** for everything. If it does not have it, nothing is moved, and the health check tells you how much is needed.
+- **Immich does not run without that volume.** If the drive is unplugged, or you remove Immich's access or make it read-only, Immich stops and the **Photo Storage** health check says why. It starts again once the volume is back.
+- **A backup of Immich no longer includes your photos and videos.** It still holds your albums, people and settings. **Back the volume up on its own**, or your photos have no backup.
+- Thumbnails stay on internal storage, so browsing stays quick on a slow drive.
+- **"The photos are already there; don't move anything"** is for one situation: the folder already holds this Immich's photos, for example after you restored Immich from a backup onto a new server and attached the drive. Leave it off otherwise.
 
 ### Photos on a shared volume
 
@@ -53,7 +73,7 @@ Things to know:
 - **After renaming a volume in StartOS, restart Immich.** It then follows the new name by itself, and your albums, people and edits stay as they were.
 - **If a volume is offline** — an unplugged drive, a network share that is down — Immich keeps running and the **Shared Volumes** health check names what is missing. Its photos move to Immich's trash marked offline, and come back once the volume has returned and its library has been scanned again. Restart Immich when the volume is back.
 - **A backup of Immich does not include shared volumes.** Back the volume up on its own.
-- Photos you upload to Immich from your phone or browser stay in Immich's own storage, not on a shared volume.
+- This is for photos that already live on the volume. To have Immich keep what you upload there too, see [Keeping your photos on a shared volume](#keeping-your-photos-on-a-shared-volume) above.
 
 ### External library notes
 

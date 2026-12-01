@@ -1,7 +1,7 @@
 import { manifest as filebrowserManifest } from 'filebrowser-quantum-startos/startos/manifest'
 import { manifest as nextcloudManifest } from 'nextcloud-startos/startos/manifest'
 import { manifest as nextexplorerManifest } from 'nextexplorer-startos/startos/manifest'
-import { storeJson } from './fileModels/store.json'
+import { storeJson, UploadLocation } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { primaryUrl } from './primaryUrl'
 import { sdk } from './sdk'
@@ -16,10 +16,16 @@ import {
   followRenamedVolumes,
   getPostgresEnv,
   immichApi,
+  LOCAL_ORIGINALS_PATH,
+  MEDIA_PATH,
+  moveOriginals,
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
+  ORIGINALS_FOLDERS,
+  sameLocation,
   SharedVolume,
   sharedVolumePath,
+  UploadStatus,
   withAdminApiKey,
   withDependentKeyLock,
 } from './utils'
@@ -34,6 +40,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .read((s) => ({
       exposedSources: s.exposedSources,
       smtp: s.smtp,
+      uploadLocation: s.uploadLocation,
     }))
     .const(effects)
   if (!store) throw new Error('store.json not found')
@@ -73,12 +80,29 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
 
+  // Where the originals should be, and where they are. Read once: the move
+  // itself updates `uploadApplied`, and must not restart what it just started.
+  const uploadTo = store.uploadLocation
+  const uploadFrom =
+    (await storeJson.read((s) => s.uploadApplied).once()) ?? null
+  const moving = !sameLocation(uploadFrom, uploadTo)
+
   let serverMounts = sdk.Mounts.of().mountVolume({
     volumeId: 'upload',
-    mountpoint: '/usr/src/app/upload',
+    mountpoint: MEDIA_PATH,
     readonly: false,
     subpath: null,
   })
+  // The shared folders are mounted over the local ones, so a move onto a
+  // shared volume reaches the local originals through a second mount.
+  if (moving && uploadTo) {
+    serverMounts = serverMounts.mountVolume({
+      volumeId: 'upload',
+      mountpoint: LOCAL_ORIGINALS_PATH,
+      readonly: false,
+      subpath: null,
+    })
+  }
 
   if (exposed?.nextexplorer) {
     serverMounts = serverMounts.mountDependency<typeof nextexplorerManifest>({
@@ -125,6 +149,82 @@ export const main = sdk.setupMain(async ({ effects }) => {
     sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
   }
 
+  const volumeOf = (location: UploadLocation) =>
+    granted.find((v) => v.id === location?.volumeId)
+  const uploadLabel = (location: UploadLocation) =>
+    location
+      ? (volumeOf(location)?.name ?? location.volumeId)
+      : i18n("Immich's own storage")
+  // Originals on Immich's own storage are under MEDIA_PATH, unless the shared
+  // folders are about to be mounted over it.
+  const uploadRoot = (location: UploadLocation) =>
+    location
+      ? `${sharedVolumePath(uploadLabel(location))}/${location.subpath}`
+      : uploadTo
+        ? LOCAL_ORIGINALS_PATH
+        : MEDIA_PATH
+
+  // The volume holding the originals is the user's, and can be revoked,
+  // switched to read-only or go offline; so can the one they are being moved
+  // from. Without either, Immich would start on empty folders and report every
+  // photo missing, so it is not started at all.
+  const uploadProblem = [uploadTo, ...(moving ? [uploadFrom] : [])]
+    .filter((location) => location !== null)
+    .map((location) => {
+      const grant = volumeOf(location)
+      return !grant
+        ? i18n(
+            'Immich no longer has access to the shared volume that holds your photos and videos, so it is not running. Give it access again in StartOS.',
+          )
+        : grant.readonly
+          ? i18n(
+              'Immich has read-only access to ${name}, which holds your photos and videos, so it is not running. Change the access to read/write in StartOS.',
+              { name: grant.name },
+            )
+          : !sharedVolumes.find((v) => v.id === grant.id)?.mounted
+            ? i18n(
+                '${name}, which holds your photos and videos, is not available, so Immich is not running. It starts once the volume is available again.',
+                { name: grant.name },
+              )
+            : null
+    })
+    .find((problem) => problem !== null)
+  if (uploadProblem) {
+    return sdk.Daemons.of(effects).addHealthCheck('upload-location', {
+      ready: {
+        display: i18n('Photo Storage'),
+        gracePeriod: 0,
+        trigger: async function* () {
+          yield
+        },
+        fn: () => ({ result: 'failure', message: uploadProblem }),
+      },
+      requires: [],
+    })
+  }
+
+  // The two folders of originals come from the shared volume. Everything else
+  // under MEDIA_PATH stays on the `upload` volume.
+  if (uploadTo) {
+    const root = uploadRoot(uploadTo)
+    await serverSub.execFail([
+      'mkdir',
+      '-p',
+      ...ORIGINALS_FOLDERS.map((folder) => `${root}/${folder}`),
+    ])
+    for (const folder of ORIGINALS_FOLDERS) {
+      const outcome = await serverSub.tryMountSharedVolume({
+        id: uploadTo.volumeId,
+        subpath: `${uploadTo.subpath}/${folder}`,
+        mountpoint: `${MEDIA_PATH}/${folder}`,
+        readonly: false,
+      })
+      if (outcome.kind !== 'mounted')
+        throw new Error(`Shared volume ${uploadTo.volumeId} went away`)
+    }
+  }
+  const uploadStatus: UploadStatus = { result: 'loading', message: '' }
+
   return (
     buildCoreDaemons(
       effects,
@@ -135,7 +235,21 @@ export const main = sdk.setupMain(async ({ effects }) => {
         success: i18n('The web interface is ready'),
         failure: i18n('The web interface is not ready'),
       },
-      () => followRenamedVolumes(effects, postgresSub, sharedVolumes),
+      async (abort) => {
+        await followRenamedVolumes(effects, postgresSub, sharedVolumes)
+        await moveOriginals(
+          effects,
+          serverSub,
+          {
+            from: uploadFrom,
+            to: uploadTo,
+            root: uploadRoot,
+            label: uploadLabel,
+          },
+          uploadStatus,
+          abort,
+        )
+      },
     )
       // Writes system_metadata[system-config] directly rather than through
       // Immich's API, which is admin-key-gated and so unusable before sign-up.
@@ -265,6 +379,17 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: ['immich-server'],
       })
+      .addHealthCheck('upload-location', () =>
+        uploadTo || moving
+          ? {
+              ready: {
+                display: i18n('Photo Storage'),
+                fn: () => ({ ...uploadStatus }),
+              },
+              requires: [],
+            }
+          : null,
+      )
       .addHealthCheck('shared-volumes', () =>
         sharedVolumes.length
           ? {

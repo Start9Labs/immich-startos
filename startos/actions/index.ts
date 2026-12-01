@@ -7,6 +7,7 @@ import { requestAccess } from './requestAccess'
 import { approveAccess } from './approveAccess'
 import { revokeAccess } from './revokeAccess'
 import { primaryUrl } from '../primaryUrl'
+import { setUploadLocation } from './setUploadLocation'
 
 export const actions = sdk.Actions.of()
   .addAction(resetAdminPassword)
@@ -17,3 +18,4 @@ export const actions = sdk.Actions.of()
   .addAction(approveAccess)
   .addAction(revokeAccess)
   .addAction(primaryUrl.action)
+  .addAction(setUploadLocation)

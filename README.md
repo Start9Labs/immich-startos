@@ -70,9 +70,38 @@ Four volumes, and the split matters for what a backup costs.
 
 An external library's source volume is additionally mounted into the **server** container, **read-only** — NextExplorer's at `/mnt/nextexplorer`, FileBrowser Quantum's at `/mnt/filebrowser`, Nextcloud's user files (its `data` directory, not its configuration or apps) at `/mnt/nextcloud/data`. Immich indexes those files in place; it never copies them onto the `upload` volume, and it cannot modify them.
 
-**Every shared volume granted to Immich is mounted into the server container at `/mnt/volumes/<volume name>`**, read-only or writable as the grant says. Nothing has to be switched on in an action: the grant is the switch, and granting, changing, renaming or revoking one restarts the service. A volume that is offline at start is skipped, and the service runs without it. Immich's own uploads stay on the `upload` volume; a shared volume holds external libraries only.
+**Every shared volume granted to Immich is mounted into the server container at `/mnt/volumes/<volume name>`**, read-only or writable as the grant says. Nothing has to be switched on in an action: the grant is the switch, and granting, changing, renaming or revoking one restarts the service. A volume that is offline at start is skipped, and the service runs without it.
 
 **A writable grant changes what Immich can do to the files.** It saves a photo's edited date, location, description and rating in an `.xmp` file beside the photo, so those edits last. It also **deletes the file from the volume when the photo is permanently deleted in Immich**. A read-only grant allows neither.
+
+### Keeping uploads on a shared volume
+
+By default everything Immich stores is on the `upload` volume. **Set Photo Storage Location** moves the originals — the photos and videos uploaded to Immich, which are the bulk of it — into a folder on a shared volume, typically an external drive.
+
+**Only the two folders of originals move.** Immich's media folder has six, and the shared volume's `<folder>/library` and `<folder>/upload` are mounted over the two that hold originals:
+
+| Folder under `/usr/src/app/upload` | Holds                                        | With a shared volume chosen  |
+| ---------------------------------- | -------------------------------------------- | ---------------------------- |
+| `upload`                           | Originals as uploaded                        | On the shared volume         |
+| `library`                          | Originals filed by Immich's storage template | On the shared volume         |
+| `thumbs`                           | Thumbnails and previews                      | Stays on the `upload` volume |
+| `encoded-video`                    | Transcoded videos                            | Stays on the `upload` volume |
+| `profile`                          | Profile pictures                             | Stays on the `upload` volume |
+| `backups`                          | Immich's own database dumps, if turned on    | Stays on the `upload` volume |
+
+Thumbnails stay on internal storage so browsing does not wait on a slow drive. Because the folders are mounted at the paths Immich already uses, **nothing Immich recorded changes**: its database keeps the same paths wherever the files are, and renaming the volume in StartOS affects nothing here.
+
+**Switching moves the data, at the next start.** `store.json` holds where the originals should be (`uploadLocation`) and where they are (`uploadApplied`). When they differ, the `before-server` oneshot — the server is not yet running — copies both folders to the new place, checks that every file arrived with its size, empties the old place, and records the new one. It works in every direction: internal to a volume, back again, and from one volume or folder to another.
+
+- **The source is emptied only after the whole copy is verified**, so an interrupted move loses nothing. The oneshot is retried, and the copy starts over.
+- **The destination folders must be empty.** A destination that already has files in `library` or `upload` fails the move with nothing touched, unless a marker file (`.startos-moving`) shows it is this move, interrupted.
+- **Free space is checked first** when the two places are on different filesystems.
+- **Immich is down for the whole move.** The **Photo Storage** health check says it is moving, and the service log has `Moving originals: <from> -> <to>` and `Moved originals: …`. A failure shows in the same check and Immich does not start.
+- While a move onto a shared volume is pending, the `upload` volume is also mounted at `/mnt/startos-upload`, which is how the copy reaches the folders the shared ones are mounted over. It stays until the next restart.
+
+**Immich does not run without the volume its originals are on.** If the grant is revoked, changed to read-only, or the volume is offline, `main` starts no daemon and returns only a failing **Photo Storage** check that says which. Started without it, Immich would find its folders empty and refuse to start, or report every photo missing. The same applies to the volume being moved _from_ while a move is pending.
+
+**"The photos are already there"** (the action's switch) records the chosen folder as the current place without moving anything. It is for a folder that already holds this Immich's originals: after a restore onto another server, where the volume has a new id, or after a drive was moved. Used on a folder without them, Immich fails its own folder check and does not start; switching back is the fix.
 
 ## File Models
 
@@ -82,16 +111,18 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | ------------ | --------- | ------ | ----------------------- | -------------------------------------------- |
 | `store.json` | `startos` | JSON   | Yes — `FileHelper.json` | Install, every init, `main`, and the actions |
 
-| Key                 | Purpose                                                                        |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `postgresPassword`  | Generated at install; also the credential the backup's dump authenticates with |
-| `primaryUrl`        | The address Immich advertises as its external domain                           |
-| `smtp`              | System SMTP, your own server, or disabled                                      |
-| `exposedSources`    | **The sole authority** for which dependency volumes get mounted                |
-| `apiKey`            | A package-owned Immich API key, in plaintext — Immich stores only its hash     |
-| `nextcloudUsers`    | Cached usernames, because the action context cannot see the mount              |
-| `dependentKeys`     | Which service owns each requested or approved key, by the key's hash           |
-| `sharedVolumeNames` | Each granted shared volume's id and the name it was last mounted under         |
+| Key                 | Purpose                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `postgresPassword`  | Generated at install; also the credential the backup's dump authenticates with            |
+| `primaryUrl`        | The address Immich advertises as its external domain                                      |
+| `smtp`              | System SMTP, your own server, or disabled                                                 |
+| `exposedSources`    | **The sole authority** for which dependency volumes get mounted                           |
+| `apiKey`            | A package-owned Immich API key, in plaintext — Immich stores only its hash                |
+| `nextcloudUsers`    | Cached usernames, because the action context cannot see the mount                         |
+| `dependentKeys`     | Which service owns each requested or approved key, by the key's hash                      |
+| `sharedVolumeNames` | Each granted shared volume's id and the name it was last mounted under                    |
+| `uploadLocation`    | Where originals should be: a shared volume id and folder, or null for the `upload` volume |
+| `uploadApplied`     | Where originals are now; differs from `uploadLocation` only until the move is done        |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -156,7 +187,7 @@ When no primary URL is stored, init stores the preferred address: a public domai
 
 ## Actions
 
-Eight actions: five you run, in two groups, and three hidden ones that let other services use an Immich account once you approve.
+Nine actions: six you run, in three groups, and three hidden ones that let other services use an Immich account once you approve.
 
 ### Set Primary URL
 
@@ -185,6 +216,16 @@ Generates a new password for the admin account. Run it when locked out.
 - **Cost:** seconds. Only while running, since it goes through Immich's API.
 - **Repeat safety:** safe to re-run; each run generates a fresh password.
 - **It fails with a clear error if no admin exists yet** — that is the sign-up flow not having been completed, not a fault.
+
+### Storage — Set Photo Storage Location
+
+Chooses where the originals are kept: Immich's own storage, or a folder on a shared volume. See [Keeping uploads on a shared volume](#keeping-uploads-on-a-shared-volume).
+
+- **What it changes:** `uploadLocation` in `store.json`; the next start moves the originals and remounts.
+- **Cost:** seconds to save, then a restart during which Immich is down until the move finishes — minutes to hours, by library size and drive speed.
+- **Shared volume choices** are the volumes granted to Immich, stored by id. Read-only grants are listed but cannot be chosen. The folder defaults to `immich`.
+- **Repeat safety:** saving the current location again does nothing. Changing it while a move is still running restarts the service; the interrupted move's source is intact, and the new move starts from wherever the originals were last recorded.
+- **It asks for nothing when Immich is stopped**; the move happens at the next start.
 
 ### External Libraries — Connect Photo Sources
 
@@ -236,15 +277,18 @@ Init stores an address when none is stored, so this fires only when the hostname
 
 ## Health Checks
 
-Five checks, and at most two are displayed.
+Six checks, and at most three are displayed.
 
-| Check            | Displayed        | Method                                  | Grace |
-| ---------------- | ---------------- | --------------------------------------- | ----- |
-| `postgres`       | Hidden           | `pg_isready`                            | —     |
-| `valkey`         | Hidden           | `valkey-cli ping`                       | —     |
-| `immich-ml`      | Hidden           | Its port is listening                   | —     |
-| `immich-server`  | "Web Interface"  | Port 2283 is listening                  | 40 s  |
-| `shared-volumes` | "Shared Volumes" | Which granted volumes mounted, at start | —     |
+| Check             | Displayed        | Method                                           | Grace |
+| ----------------- | ---------------- | ------------------------------------------------ | ----- |
+| `postgres`        | Hidden           | `pg_isready`                                     | —     |
+| `valkey`          | Hidden           | `valkey-cli ping`                                | —     |
+| `immich-ml`       | Hidden           | Its port is listening                            | —     |
+| `immich-server`   | "Web Interface"  | Port 2283 is listening                           | 40 s  |
+| `shared-volumes`  | "Shared Volumes" | Which granted volumes mounted, at start          | —     |
+| `upload-location` | "Photo Storage"  | Where the originals are, or the move in progress | —     |
+
+**Photo Storage exists while originals are on a shared volume or being moved.** It reads _loading_ during a move, success naming where they are, and failure with the reason when a move cannot be done or the volume is unusable. When it is the only check shown, Immich has not been started: see [Keeping uploads on a shared volume](#keeping-uploads-on-a-shared-volume).
 
 **Shared Volumes exists only while a shared volume is granted.** It is decided once, when the volumes are mounted: success lists the volumes under `/mnt/volumes`, failure names the ones that were offline. It gates nothing. Restart Immich once an offline volume is back.
 
@@ -264,6 +308,7 @@ Mixed, and the exclusion is the important part.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the password from `store.json`, with the vector extension preloaded so the index types restore.
 - **`upload` and `startos` are copied wholesale** — every photo and video you have uploaded, plus the package's own state.
+- **Originals kept on a shared volume are not in this backup.** With Set Photo Storage Location pointing at a shared volume, the backup holds the database, thumbnails and settings but not the photos and videos themselves. Back the volume up on its own, and restore both: a restore of Immich alone gives a library whose photos are all missing. On another server the volume has a new id, so after restoring, run the action with "the photos are already there" switched on.
 - **`model-cache` is excluded.** The models are re-downloadable, and including them would add gigabytes to every backup for nothing.
 - **External library files are never in this backup.** They live on the source service's volume, and that service backs them up; a shared volume is backed up on its own.
 
@@ -283,9 +328,11 @@ Mixed, and the exclusion is the important part.
 10. **A service you uninstall keeps its key until Immich next starts**, unless it revokes the key itself.
 11. **Edits to an external-library photo's date, location, description or rating don't last**, whether made in Immich or by a service with `asset.update`. Immich keeps an edit in a sidecar file beside the photo, which fails on the read-only mount without failing the job, so the metadata re-read that follows restores the original's values within seconds. Photos in Immich's own library keep their edits, and so do photos on a shared volume granted read/write.
 12. **Permanently deleting a photo in Immich deletes its file from a shared volume granted read/write.** Grant read-only to rule that out.
-13. **A shared volume holds external libraries only.** Immich's own uploads cannot be moved onto one.
-14. **A renamed shared volume is followed at the next start.** StartOS 0.4.3 does not restart the service on a rename, so restart Immich after renaming a volume; until then it keeps the old path.
-15. **The rename is followed for photos, sidecars and library import paths only.** No other table is rewritten.
+13. **Only originals move to a shared volume.** Thumbnails, transcodes, profile pictures and Immich's own database dumps stay on internal storage.
+14. **Immich is down while originals are moved**, and does not run at all without the volume they are on.
+15. **Originals on a shared volume are not in Immich's StartOS backup.**
+16. **A renamed shared volume is followed at the next start.** StartOS 0.4.3 does not restart the service on a rename, so restart Immich after renaming a volume; until then it keeps the old path.
+17. **The rename is followed for photos, sidecars and library import paths only.** No other table is rewritten.
 
 ---
 
@@ -308,6 +355,7 @@ volumes:
   model-cache: /cache (immich-ml)
   startos: host side (store.json)
 shared_volumes: /mnt/volumes/<volume name> (server) # every granted volume; read-only or writable as granted
+upload_location: # set-upload-location; <folder>/library and <folder>/upload of a shared volume mounted over /usr/src/app/upload/{library,upload}
 file_models:
   - store.json # Immich's own config lives in its database, not a file
 startos_managed_env_vars:
@@ -334,6 +382,7 @@ actions:
   - reset-admin-password # only-running
   - connect-sources # External Libraries group
   - external-libraries # External Libraries group; only-running
+  - set-upload-location # Storage group; moves originals at the next start
   - request-access # hidden; dependent services only
   - approve-access # hidden; user only, through its task; only-running
   - revoke-access # hidden; dependent services only; only-running
@@ -345,5 +394,6 @@ health_checks:
   - valkey # hidden
   - immich-ml # hidden
   - immich-server # displayed "Web Interface"
+  - upload-location # displayed "Photo Storage"; only while originals are on a shared volume or being moved
   - shared-volumes # displayed "Shared Volumes"; only while a shared volume is granted
 ```

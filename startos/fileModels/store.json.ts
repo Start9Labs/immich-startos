@@ -11,6 +11,14 @@ const dependentKey = z.looseObject({
 })
 export type DependentKey = z.infer<typeof dependentKey>
 
+// Where the original photos and videos are kept: a folder on a shared volume,
+// or null for this package's own `upload` volume.
+const uploadLocation = z
+  .looseObject({ volumeId: z.string(), subpath: z.string() })
+  .nullable()
+  .catch(null)
+export type UploadLocation = z.infer<typeof uploadLocation>
+
 const shape = z.looseObject({
   postgresPassword: z.string().optional().catch(undefined),
   primaryUrl: z.string().optional().catch(undefined),
@@ -31,6 +39,11 @@ const shape = z.looseObject({
   // Shared volume id to the name it was last mounted under, which is how a
   // rename is told from a new grant. Replaced whole, never merged.
   sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
+  // Where the user wants the originals (Set Photo Storage Location), and where
+  // they are now. They differ from the moment the action is saved until the
+  // move that the next start performs has finished.
+  uploadLocation,
+  uploadApplied: uploadLocation,
   // A null keyId is a request the user has not yet approved.
   dependentKeys: z.array(dependentKey).catch([]),
   // Superseded by `exposedSources`; read only by 3.1.0:1's migration.
