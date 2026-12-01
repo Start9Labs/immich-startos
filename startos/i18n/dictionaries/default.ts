@@ -142,14 +142,18 @@ const dict = {
   'A photo storage move is in progress. Let it finish before changing the location or adopting a folder.': 129,
   'Used by ${libraries}': 130,
   'Missing Volume': 131,
-  'The shared volume the libraries were created on, shown by the libraries that use it.': 132,
+  'The shared volume the libraries were created on, shown by its last known name and the libraries that use it.': 132,
   'No external library uses a shared volume that Immich no longer has.': 133,
   Replacement: 134,
-  'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes an external library already uses are not offered.': 135,
-  'No granted shared volume is free to take its place. Give Immich access to the restored volume in StartOS, without adding a library on it.': 136,
+  'The granted shared volume that holds the same files, such as the copy restored from a backup. Volumes with existing library or asset records, including trash, or queued reattachments are not offered.': 135,
+  'No granted shared volume is unused. Give Immich access to a fresh restored copy without indexing it first.': 136,
   'Reattach Shared Volume': 137,
   'Point the external libraries on a shared volume Immich no longer has at the volume that replaces it, such as its copy restored from a backup, keeping their albums, people and favorites. Immich restarts to apply it.': 138,
-  'Choose a volume Immich no longer has, and a granted volume no external library uses yet.': 139,
+  'Choose a missing volume and an unused, unreserved replacement.': 139,
+  'Shared volume names or access changed. Reopen Manage External Libraries before saving.': 140,
+  'Some shared volume reattachments could not be applied. Review the volume grants, then restart Immich to retry or choose another replacement in Reattach Shared Volume. See the service log for details.': 141,
+  'Shared volume reattachment completed': 142,
+  'Reattaching shared volumes': 143,
 } as const
 
 /**

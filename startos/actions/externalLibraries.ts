@@ -45,14 +45,13 @@ const grantedVolumes = async (effects: T.Effects): Promise<Volumes> =>
 // Paths outside a granted volume pass through unchanged.
 function swapVolumeSegment(path: string, to: Record<string, string>): string {
   const split = splitSharedVolumePath(path)
-  const segment = split && to[split.segment]
-  return segment ? `${SHARED_VOLUMES_MOUNTPOINT}/${segment}${split.rest}` : path
+  if (!split || !Object.prototype.hasOwnProperty.call(to, split.segment))
+    return path
+  return `${SHARED_VOLUMES_MOUNTPOINT}/${to[split.segment]}${split.rest}`
 }
 const pathByName = (path: string, volumes: Volumes) =>
   swapVolumeSegment(path, volumes)
 function pathById(path: string, volumes: Volumes): string {
-  const segment = splitSharedVolumePath(path)?.segment
-  if (segment && volumes[segment]) return path
   return swapVolumeSegment(
     path,
     Object.fromEntries(Object.entries(volumes).map(([id, name]) => [name, id])),
@@ -339,6 +338,8 @@ const customVariant = {
 }
 
 export const inputSpec = InputSpec.of({
+  // Display names retain their volume identity until the form is submitted.
+  volumeNames: Value.hidden(z.record(z.string(), z.string()).nullish()),
   // The library ids Immich had when this form was rendered. Deletion is scoped
   // to these, so a library created in Immich's own UI (or another session)
   // after the form opened isn't destroyed by a save that never showed it.
@@ -442,12 +443,14 @@ export const externalLibraries = sdk.Action.withInput(
 
   async ({ effects }) => {
     const apiKey = await getOrMintApiKey(effects)
-    if (!apiKey) return { knownIds: [], externalLibraries: [] }
+    const volumes = await grantedVolumes(effects)
+    if (!apiKey)
+      return { volumeNames: volumes, knownIds: [], externalLibraries: [] }
 
     const exposed = await storeJson.read((s) => s.exposedSources).once()
-    const volumes = await grantedVolumes(effects)
     const libs = await immichApi<ImmichLibrary[]>('/libraries', apiKey)
     return {
+      volumeNames: volumes,
       knownIds: libs.map((l) => l.id),
       externalLibraries: libs.map((lib) => ({
         id: lib.id,
@@ -468,6 +471,17 @@ export const externalLibraries = sdk.Action.withInput(
 
     const current = await immichApi<ImmichLibrary[]>('/libraries', apiKey)
     const volumes = await grantedVolumes(effects)
+    const renderedVolumes = input.volumeNames
+    if (
+      !renderedVolumes ||
+      Object.keys(renderedVolumes).length !== Object.keys(volumes).length ||
+      Object.entries(renderedVolumes).some(([id, name]) => volumes[id] !== name)
+    )
+      throw new Error(
+        i18n(
+          'Shared volume names or access changed. Reopen Manage External Libraries before saving.',
+        ),
+      )
 
     // Immich validates import paths on update, so any row can be rejected.
     const submittedIds = new Set<string>()
@@ -477,10 +491,19 @@ export const externalLibraries = sdk.Action.withInput(
       // and must not be swept up by the deletion pass below.
       if (row.id) submittedIds.add(row.id)
       try {
-        const importPaths = buildImportPaths(
-          sourceValue.parse(row.source),
-          volumes,
-        )
+        const source = sourceValue.parse(row.source)
+        let importPaths = buildImportPaths(source, volumes)
+        const existing = current.find((lib) => lib.id === row.id)
+        if (existing && source.selection === 'custom') {
+          const displayed = existing.importPaths.map((p) =>
+            pathByName(p, volumes),
+          )
+          if (
+            source.value.paths.length === displayed.length &&
+            source.value.paths.every((p, index) => p === displayed[index])
+          )
+            importPaths = existing.importPaths
+        }
         if (row.id) {
           // Immich fixes a library's owner at creation, so it isn't sent.
           await immichApi(`/libraries/${row.id}`, apiKey, {

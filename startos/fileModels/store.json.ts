@@ -41,6 +41,8 @@ const shape = z.looseObject({
   // The 'startos-managed' Immich API key, in plaintext — Immich stores only its hash.
   apiKey: z.string().optional().catch(undefined),
   nextcloudUsers: z.array(z.string()).optional().catch(undefined),
+  // Last observed volume names survive revocation and backup restore.
+  sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   // Where the user wants the originals (Set Photo Storage Location), and where
   // they are now. They differ from the moment the action is saved until the
   // move that the next start performs has finished.

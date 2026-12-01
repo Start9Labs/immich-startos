@@ -561,10 +561,42 @@ export async function moveOriginals(
   settled()
 }
 
+const sharedVolumePrefixSql = (column: string, root: string) =>
+  `(lower(${column}) = lower(${root}) OR lower(left(${column}, char_length(${root} || '/'))) = lower(${root} || '/'))`
+
+/** Shared volume IDs referenced by library paths or assets, including trash. */
+export async function occupiedSharedVolumes(
+  pgSub: PgExecSub,
+  ids: string[],
+  pgEnv?: Record<string, string>,
+): Promise<string[]> {
+  if (!ids.length) return []
+  const candidates = ids
+    .map((id) => `(${sqlLiteral(id)}, ${sqlLiteral(sharedVolumePath(id))})`)
+    .join(', ')
+  const res = await pgSub.execFail(
+    psqlCmd(
+      `
+      WITH candidates (id, root) AS (VALUES ${candidates})
+      SELECT COALESCE(json_agg(c.id), '[]') FROM candidates AS c
+      WHERE EXISTS (SELECT 1 FROM asset
+        WHERE "libraryId" IS NOT NULL
+          AND ${sharedVolumePrefixSql('"originalPath"', 'c.root')})
+        OR EXISTS (SELECT 1 FROM library,
+          LATERAL unnest("importPaths") AS p
+          WHERE ${sharedVolumePrefixSql('p', 'c.root')})
+      `,
+      true,
+    ),
+    { ...(pgEnv ? { env: pgEnv } : {}), timeout: null },
+  )
+  return JSON.parse(res.stdout.toString())
+}
+
 // One transaction moving every path under each pair's first root to its second.
 function reattachSql(pairs: [string, string][]): string {
   const under = (column: string, from: string) =>
-    `(lower(${column}) = lower(${sqlLiteral(from)}) OR lower(left(${column}, char_length(${sqlLiteral(`${from}/`)}))) = lower(${sqlLiteral(`${from}/`)}))`
+    sharedVolumePrefixSql(column, sqlLiteral(from))
   const affected = (column: string) =>
     pairs.map(([from]) => under(column, from)).join(' OR ')
   const moved = (column: string) =>
@@ -599,11 +631,19 @@ function reattachSql(pairs: [string, string][]): string {
   `
 }
 
+export const reattachmentTargetsAreUnique = (requests: { to: string }[]) =>
+  new Set(requests.map((request) => request.to)).size === requests.length
+
+export type VolumeReattachmentStatus = {
+  result: 'disabled' | 'loading' | 'success' | 'failure'
+  message: string
+}
+
 /**
- * Moves Immich's records under each pending reattachment's missing volume to
- * its replacement, keeping asset identities, then clears the pending list.
- * A reattachment runs only from an ungranted id to a granted one, so replaying
- * a committed one changes nothing.
+ * Reattaches missing volumes to unused grants without changing asset identities.
+ * Failed rewrites remain queued and report failure to the caller.
+ * Pending targets are distinct and contain no existing library or asset records.
+ * Exclusion semantics must survive reattachment for present and future files.
  * Call with postgres up and the server down.
  *
  * Immich's library API re-imports moved photos under new asset identities.
@@ -614,29 +654,47 @@ export async function reattachVolumes(
   effects: T.Effects,
   pgSub: PgExecSub,
   granted: string[],
-): Promise<void> {
+): Promise<VolumeReattachmentStatus> {
   const pending =
     (await storeJson.read((s) => s.volumeReattachments).once()) ?? []
-  if (!pending.length) return
+  if (!pending.length) return { result: 'disabled', message: '' }
 
   const valid = pending.filter(
     (r) => !granted.includes(r.from) && granted.includes(r.to),
   )
-  for (const r of pending)
-    if (!valid.includes(r))
-      console.error(`Shared volume reattachment dropped: ${r.from} -> ${r.to}`)
+  const completed = pending.filter((r) => !valid.includes(r))
+  for (const r of completed)
+    console.error(`Shared volume reattachment dropped: ${r.from} -> ${r.to}`)
+  let failed = completed.length > 0
 
   if (valid.length) {
-    const pairs: [string, string][] = valid.map((r) => [
-      sharedVolumePath(r.from),
-      sharedVolumePath(r.to),
-    ])
     try {
-      await pgSub.execFail(psqlCmd(reattachSql(pairs)), { timeout: null })
-      for (const [from, to] of pairs)
-        console.info(`Shared volume reattached: ${from} -> ${to}`)
+      const sources = new Set(
+        await occupiedSharedVolumes(pgSub, valid.map((r) => r.from)),
+      )
+      const unfinished = valid.filter((r) => sources.has(r.from))
+      completed.push(...valid.filter((r) => !sources.has(r.from)))
+      if (unfinished.length) {
+        const targets = unfinished.map((r) => r.to)
+        if (!reattachmentTargetsAreUnique(unfinished))
+          throw new Error('Shared volume reattachment targets overlap')
+        const occupied = await occupiedSharedVolumes(pgSub, targets)
+        if (occupied.length)
+          throw new Error(
+            `Shared volume targets already have records: ${occupied.join(', ')}`,
+          )
+        const pairs: [string, string][] = unfinished.map((r) => [
+          sharedVolumePath(r.from),
+          sharedVolumePath(r.to),
+        ])
+        await pgSub.execFail(psqlCmd(reattachSql(pairs)), { timeout: null })
+        completed.push(...unfinished)
+        for (const [from, to] of pairs)
+          console.info(`Shared volume reattached: ${from} -> ${to}`)
+      }
     } catch (e) {
-      console.error(`Reattaching shared volumes failed; nothing changed: ${e}`)
+      failed = true
+      console.error(`Reattaching shared volumes failed; requests retained: ${e}`)
     }
   }
 
@@ -645,11 +703,22 @@ export async function reattachVolumes(
       ? {
           ...store,
           volumeReattachments: store.volumeReattachments.filter(
-            (r) => !pending.some((p) => p.from === r.from && p.to === r.to),
+            (r) => !completed.some((p) => p.from === r.from && p.to === r.to),
           ),
         }
       : null,
   )
+  return failed
+    ? {
+        result: 'failure',
+        message: i18n(
+          'Some shared volume reattachments could not be applied. Review the volume grants, then restart Immich to retry or choose another replacement in Reattach Shared Volume. See the service log for details.',
+        ),
+      }
+    : {
+        result: 'success',
+        message: i18n('Shared volume reattachment completed'),
+      }
 }
 
 const immichBase = `http://localhost:${uiPort}/api`
