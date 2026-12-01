@@ -93,15 +93,16 @@ Thumbnails stay on internal storage so browsing does not wait on a slow drive. B
 
 **Switching moves the data, at the next start.** `store.json` holds where the originals should be (`uploadLocation`) and where they are (`uploadApplied`). When they differ, the `before-server` oneshot — the server is not yet running — copies both folders to the new place, checks that every file arrived with its size, empties the old place, and records the new one. It works in every direction: internal to a volume, back again, and from one volume or folder to another.
 
-- **The source is emptied only after the whole copy is verified**, so an interrupted move loses nothing. The oneshot is retried, and the copy starts over.
-- **The destination folders must be empty.** A destination that already has files in `library` or `upload` fails the move with nothing touched, unless a marker file (`.startos-moving`) shows it is this move, interrupted.
-- **Free space is checked first** when the two places are on different filesystems.
+- **The source is emptied only after the whole copy is verified.** A persistent transfer id binds the source and destination to `.startos-moving`, whose token is published atomically. The marker remains through source cleanup, the applied-location write and its durability sync, and is then removed before the transfer record is cleared. Interrupted cleanup resumes the same transfer; a completed transfer is not replayed after a dependency restart.
+- **The destination folders must be empty.** A destination that already has files in `library` or `upload` fails before copying unless its marker contains this transfer's id. Another transfer's marker never permits overwriting its files.
+- **Free space is checked first** when the two places are on different filesystems. A matching in-progress transfer skips the full-copy preflight; already-copied bytes do not count as newly required space.
+- **Only Immich may modify the originals folders during relocation.** Other services must not write to those folders until the transfer finishes.
 - **Immich is down for the whole move.** The **Photo Storage** health check says it is moving, and the service log has `Moving originals: <from> -> <to>` and `Moved originals: …`. A failure shows in the same check and Immich does not start.
 - While a move onto a shared volume is pending, the `upload` volume is also mounted at `/mnt/startos-upload`, which is how the copy reaches the folders the shared ones are mounted over. It stays until the next restart.
 
 **Immich does not run without the volume its originals are on.** If the grant is revoked, changed to read-only, or the volume is offline, `main` starts no daemon and returns only a failing **Photo Storage** check that says which. Started without it, Immich would find its folders empty and refuse to start, or report every photo missing. The same applies to the volume being moved _from_ while a move is pending.
 
-**"The photos are already there"** (the action's switch) records the chosen folder as the current place without moving anything. It is for a folder that already holds this Immich's originals: after a restore onto another server, where the volume has a new id, or after a drive was moved. Used on a folder without them, Immich fails its own folder check and does not start; switching back is the fix.
+**"The photos are already there"** (the action's switch) records the chosen folder as the current place without moving anything. It is for a folder that already holds this Immich's originals: after a restore onto another server, where the volume has a new id, or after a drive was moved. This switch trusts the user's assertion: Immich checks its `.immich` mount sentinels, not the presence of every asset. A folder with those sentinels but missing photos can pass startup. Adoption explicitly invalidates main even when the destination was already selected.
 
 ## File Models
 
@@ -111,18 +112,19 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | ------------ | --------- | ------ | ----------------------- | -------------------------------------------- |
 | `store.json` | `startos` | JSON   | Yes — `FileHelper.json` | Install, every init, `main`, and the actions |
 
-| Key                 | Purpose                                                                                   |
-| ------------------- | ----------------------------------------------------------------------------------------- |
-| `postgresPassword`  | Generated at install; also the credential the backup's dump authenticates with            |
-| `primaryUrl`        | The address Immich advertises as its external domain                                      |
-| `smtp`              | System SMTP, your own server, or disabled                                                 |
-| `exposedSources`    | **The sole authority** for which dependency volumes get mounted                           |
-| `apiKey`            | A package-owned Immich API key, in plaintext — Immich stores only its hash                |
-| `nextcloudUsers`    | Cached usernames, because the action context cannot see the mount                         |
-| `dependentKeys`     | Which service owns each requested or approved key, by the key's hash                      |
-| `sharedVolumeNames` | Each granted shared volume's id and the name it was last mounted under                    |
-| `uploadLocation`    | Where originals should be: a shared volume id and folder, or null for the `upload` volume |
-| `uploadApplied`     | Where originals are now; differs from `uploadLocation` only until the move is done        |
+| Key                      | Purpose                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `postgresPassword`       | Generated at install; also authenticates the database dump                            |
+| `primaryUrl`             | The address Immich advertises as its external domain                                  |
+| `smtp`                   | System SMTP, a custom server, or disabled                                             |
+| `exposedSources`         | **The sole authority** for which dependency volumes get mounted                       |
+| `apiKey`                 | A package-owned Immich API key, in plaintext                                          |
+| `nextcloudUsers`         | Cached usernames for the action's dropdown                                            |
+| `dependentKeys`          | Which service owns each requested or approved key, by its hash                        |
+| `uploadLocation`         | Desired shared volume id and folder, or null for the `upload` volume                  |
+| `uploadApplied`          | The current location of originals                                                    |
+| `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup        |
+| `uploadAdoptionRevision` | Invalidates main on explicit adoption without reacting to ordinary move completion     |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
 
@@ -141,15 +143,20 @@ Immich reads its configuration once at bootstrap, out of `system_metadata`. Two 
 
 ### Following a renamed shared volume
 
-A shared volume's mount path carries its name, so renaming the volume in StartOS moves every photo Immich has indexed on it. `sharedVolumeNames` remembers the name each volume id was last mounted under; when a start finds a different one, the `before-server` oneshot rewrites the old path prefix to the new one **directly in PostgreSQL**, before the server starts, in one transaction:
+A shared volume's mount path carries its name, so renaming the volume in StartOS moves every photo Immich has indexed on it. `system_metadata[startos-shared-volume-names]` records each granted volume id's last processed name. When a start finds a different one, the `before-server` oneshot rewrites the old path prefix to the new one **directly in PostgreSQL**, before the server starts:
 
-| Table        | Column         | Holds                                     |
-| ------------ | -------------- | ----------------------------------------- |
-| `asset`      | `originalPath` | Each photo's and video's file             |
-| `asset_file` | `path`         | Sidecar `.xmp` files saved beside a photo |
-| `library`    | `importPaths`  | The folders each external library scans   |
+| Table             | Column                           | Holds                                                 |
+| ----------------- | -------------------------------- | ----------------------------------------------------- |
+| `asset`           | `originalPath`                   | Each photo's and video's file                         |
+| `asset`           | `checksum`                       | SHA-1 of `path:<originalPath>` for `sha1-path` assets   |
+| `asset_file`      | `path`                           | Sidecar `.xmp` files saved beside a photo             |
+| `library`         | `importPaths`                    | The folders each external library scans               |
+| `library`         | `exclusionPatterns`              | Exact-case, glob-escaped literal volume prefixes       |
+| `system_metadata` | `value`                          | The processed volume names                            |
 
-**Immich's API cannot do this.** Changing a library's import path through it makes the next scan trash every photo under the old path and import each one again as new, without its albums, faces or edits. The rewrite keeps every photo's identity. The service log records it as `Shared volume renamed: <old path> -> <new path>`. An offline volume keeps its remembered name, so its rename is followed on the first start that mounts it. A revoked volume is forgotten.
+**The paths, path-derived checksums and processed names commit in one transaction.** A retry cannot replay a completed rename. Checksums use PostgreSQL's `pgcrypto` extension; temporary non-SHA-1 checksum values allow two volumes to swap names without violating Immich's unique index. Content-derived checksums are left intact. PostgreSQL measures prefix lengths, preserving Unicode names. The rewrite has no execution timeout tied to library size.
+
+**Immich's API cannot do this.** Changing a library's import path through it makes the next scan trash every photo under the old path and import each one again under a new asset identity, losing its album membership, favorites and face assignments. The rewrite keeps every photo's identity. The service log records it as `Shared volume renamed: <old path> -> <new path>`. Names are followed even while a granted volume is offline, preventing another volume that reuses its old name from taking over its records. A revoked volume is forgotten. Automatic exclusion migration requires exact-case, glob-escaped literal prefixes. Immich matches exclusions case-insensitively; case variants, alternate escaping and wildcard expressions that depend on the old volume name need manual review.
 
 Everything else Immich exposes is yours, edited in its own admin UI. On every start the package re-asserts only `newVersionCheck`, plus the external domain and SMTP when you have set them.
 
@@ -224,7 +231,7 @@ Chooses where the originals are kept: Immich's own storage, or a folder on a sha
 - **What it changes:** `uploadLocation` in `store.json`; the next start moves the originals and remounts.
 - **Cost:** seconds to save, then a restart during which Immich is down until the move finishes — minutes to hours, by library size and drive speed.
 - **Shared volume choices** are the volumes granted to Immich, stored by id. Read-only grants are listed but cannot be chosen. The folder defaults to `immich`.
-- **Repeat safety:** saving the current location again does nothing. Changing it while a move is still running restarts the service; the interrupted move's source is intact, and the new move starts from wherever the originals were last recorded.
+- **Repeat safety:** saving the current location again does nothing. Once a transfer starts, another location or adoption is refused until it finishes; the source may already be partly emptied. Empty-folder and space refusals before copying leave the action available to choose a different destination. Folder paths are normalized before comparison, so `immich` and `immich/.` are the same location.
 - **It asks for nothing when Immich is stopped**; the move happens at the next start.
 
 ### External Libraries — Connect Photo Sources
@@ -244,7 +251,7 @@ Creates and removes the Immich libraries that point at those mounted paths.
 - **Cost:** seconds. Only while running.
 - **Removing a library deletes it from Immich** — its photo records, not the source files.
 - **A library's owner is fixed when it is created** and cannot be changed afterwards.
-- **Shared volume is offered as a source once Immich has been granted one.** Pick the volume and list folders inside it, or leave the list empty to index the whole volume. The paths it writes are `/mnt/volumes/<volume name>[/<folder>]`.
+- **Shared volume is offered as a source once Immich has been granted one.** Pick the volume and list folders inside it, or leave the list empty to index the whole volume. The paths it writes are `/mnt/volumes/<volume name>[/<folder>]`. Paths that the folder form cannot represent remain Custom paths, including folders containing Unicode or punctuation outside its grammar.
 - **Rows are applied independently.** A row Immich rejects — usually an import path whose source was disconnected — leaves the other rows and the deletions applied, and the error names the libraries that failed.
 - Nextcloud users are offered from a cached list, because the action cannot see the mount itself.
 
@@ -292,7 +299,7 @@ Six checks, and at most three are displayed.
 
 **Shared Volumes exists only while a shared volume is granted.** It is decided once, when the volumes are mounted: success lists the volumes under `/mnt/volumes`, failure names the ones that were offline. It gates nothing. Restart Immich once an offline volume is back.
 
-**Photos on a volume Immich cannot reach go offline, not away.** The next library scan moves them to the trash marked offline, and a scan after the volume is back restores them with their albums intact. That covers an offline volume and a revoked grant alike.
+**Offline records are subject to Immich's trash retention.** The next library scan moves photos on an unreachable volume to the trash marked offline. Restarting with the volume available and rescanning before retention expires restores the records with their albums intact. Once retention expires, Immich permanently deletes those records, including album membership, favorites and face assignments; being offline prevents deleting the originals, not their database records. Disabling trash permits cleanup on the next deletion check. This covers an offline volume and a revoked grant alike.
 
 `postgres` and `valkey` gate the server — so a service that sits in "starting" is waiting on one of the two checks you cannot see. **`immich-ml` gates nothing.** Immich polls the ML server itself and logs it going healthy and unhealthy, and this package supports hardware where that container never starts at all, so gating the server on it would turn a degraded install into a dead one.
 
@@ -332,7 +339,8 @@ Mixed, and the exclusion is the important part.
 14. **Immich is down while originals are moved**, and does not run at all without the volume they are on.
 15. **Originals on a shared volume are not in Immich's StartOS backup.**
 16. **A renamed shared volume is followed at the next start.** StartOS 0.4.3 does not restart the service on a rename, so restart Immich after renaming a volume; until then it keeps the old path.
-17. **The rename is followed for photos, sidecars and library import paths only.** No other table is rewritten.
+17. **The rename follows original paths, path-derived checksums, sidecars and literal-prefix library import/exclusion paths.** Exclusion prefixes with different case, alternate escaping or wildcards need manual review.
+18. **Offline photos can lose their Immich records after trash retention expires.** The originals remain, but re-importing does not restore their album membership, favorites or face assignments.
 
 ---
 

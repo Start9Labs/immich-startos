@@ -136,9 +136,10 @@ const dict = {
   'Moving your photos and videos to ${name}. Immich starts when this is done; a large library can take hours.': 123,
   'The folder chosen on ${name} already has photos in it, so nothing was moved. Run Set Photo Storage Location and choose an empty folder.': 124,
   '${name} has ${avail} GiB free and your photos and videos need ${need} GiB, so nothing was moved. Free up space, or run Set Photo Storage Location to choose another place.': 125,
-  'Moving your photos and videos to ${name} failed, and Immich will try again. Nothing has been removed from where they were. The service log has the details.': 126,
+  'Moving your photos and videos to ${name} was interrupted. Immich will resume the recorded move before starting. The service log has the details.': 126,
   "Where Immich keeps the photos and videos uploaded to it, such as your phone's backups.\n- Immich's own storage: on your server's internal storage, included in Immich's backups.\n- Shared volume: in a folder on a StartOS shared volume, such as an external drive. Not included in Immich's backups; back the volume up on its own.": 127,
-  "Leave this off to have Immich move your photos and videos into the folder. Turn it on only when the folder already holds this Immich's photos and videos, for example after restoring Immich from a backup onto a new server and attaching the drive. Immich then uses the folder as it is, and will not start if its photos are not in it.": 128,
+  "Leave this off to have Immich move your photos and videos into the folder. Turn it on only when the folder already holds this Immich's photos and videos, for example after restoring Immich from a backup onto a new server and attaching the drive. Immich uses the folder as it is; this does not verify that every photo is present.": 128,
+  'A photo storage move is in progress. Let it finish before changing the location or adopting a folder.': 129,
 } as const
 
 /**

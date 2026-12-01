@@ -3,6 +3,7 @@ import { sdk } from '../sdk'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import {
+  externalFolderPattern,
   FILEBROWSER_MOUNTPOINT,
   getOrMintApiKey,
   immichApi,
@@ -93,9 +94,7 @@ function buildImportPaths(source: SourceValue, volumes: Volumes): string[] {
   return source.value.paths.filter(Boolean)
 }
 
-// Anything that isn't wholly a connected source's folders falls through to
-// custom, verbatim, so a round-trip never loses a path.
-function parseLibrary(
+function parseSource(
   importPaths: string[],
   exposed: ExposedSources,
   volumes: Volumes,
@@ -177,6 +176,19 @@ function parseLibrary(
   return { selection: 'custom', value: { paths: importPaths } }
 }
 
+// Anything the source form cannot represent stays custom, verbatim.
+function parseLibrary(
+  importPaths: string[],
+  exposed: ExposedSources,
+  volumes: Volumes,
+): SourceValue {
+  const source = parseSource(importPaths, exposed, volumes)
+  return source.selection === 'custom' ||
+    source.value.folders.every((folder) => externalFolderPattern.test(folder))
+    ? source
+    : { selection: 'custom', value: { paths: importPaths } }
+}
+
 // `minLength: null` so a freshly-switched variant starts with zero rows —
 // an auto-created row inherits the value of the sibling row it replaced.
 function foldersBox(
@@ -197,8 +209,7 @@ function foldersBox(
       {
         patterns: [
           {
-            regex:
-              '^(\\.|[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)(/[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|/([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)*/?$',
+            regex: externalFolderPattern.source,
             description: i18n('Must be a valid file path'),
           },
         ],

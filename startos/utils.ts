@@ -1,5 +1,6 @@
 import { T, utils } from '@start9labs/start-sdk'
 import { createHash, randomBytes } from 'crypto'
+import { posix } from 'path'
 import {
   DependentKey,
   storeJson,
@@ -17,6 +18,10 @@ export const uiInterfaceId = 'ui'
 export const NEXTEXPLORER_MOUNTPOINT = '/mnt/nextexplorer' as const
 export const FILEBROWSER_MOUNTPOINT = '/mnt/filebrowser' as const
 export const NEXTCLOUD_MOUNTPOINT = '/mnt/nextcloud' as const
+
+export const externalFolderPattern = new RegExp(
+  '^(\\.|[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)(/[a-zA-Z0-9_ -][a-zA-Z0-9_ .-]*|/([a-zA-Z0-9_ .-][a-zA-Z0-9_ -]+\\.*)+)*/?$',
+)
 
 // Where a shared volume appears in the server container. The path carries the
 // volume's name, so renaming a volume in StartOS moves it.
@@ -251,7 +256,7 @@ function sqlLiteral(value: string): string {
 type PgExecSub = {
   execFail(
     cmd: string[],
-    opts?: { env?: Record<string, string> },
+    opts?: { env?: Record<string, string>; timeout?: number | null },
   ): Promise<{ stdout: string | Buffer }>
 }
 
@@ -349,37 +354,42 @@ export const ORIGINALS_FOLDERS = ['library', 'upload'] as const
 // hides what is to be moved.
 export const LOCAL_ORIGINALS_PATH = '/mnt/startos-upload' as const
 
+export const normalizeUploadSubpath = (subpath: string) =>
+  posix.normalize(subpath).replace(/\/$/, '')
+
 export const sameLocation = (a: UploadLocation, b: UploadLocation) =>
-  a?.volumeId === b?.volumeId && a?.subpath === b?.subpath
+  a?.volumeId === b?.volumeId &&
+  normalizeUploadSubpath(a?.subpath ?? '.') ===
+    normalizeUploadSubpath(b?.subpath ?? '.')
 
 export type UploadStatus = {
   result: 'loading' | 'success' | 'failure'
   message: string
 }
 
-// Copies both originals folders from $1 to $2, checks that every source file
-// arrived with its size, and only then empties the source. Safe to run again
-// after an interruption at any point: a marker in the destination records that
-// a move into it is under way, which is also what tells a half-finished move
-// from a folder that already held somebody's files.
+// The destination marker survives source cleanup until the applied state is durable.
 const MOVE_ORIGINALS = `
 set -e
-SRC="$1"; DST="$2"; MARK="$DST/.startos-moving"
+SRC="$1"; DST="$2"; TOKEN="$3"; MARK="$DST/.startos-moving"
 list() { (cd "$1" && find . -type f -printf '%s %p\\n' | sort); }
 mkdir -p "$DST"
-if [ ! -e "$MARK" ]; then
+if [ -e "$MARK" ]; then
+  if [ "$(cat "$MARK")" != "$TOKEN" ]; then echo NOT_EMPTY; exit 3; fi
+else
   for f in ${ORIGINALS_FOLDERS.join(' ')}; do
     if [ -d "$DST/$f" ] && [ -n "$(find "$DST/$f" -mindepth 1 ! -name .immich -print -quit)" ]; then
       echo NOT_EMPTY; exit 3
     fi
   done
+  if [ "$(df --output=source "$SRC" | tail -1)" != "$(df --output=source "$DST" | tail -1)" ]; then
+    need=$(for f in ${ORIGINALS_FOLDERS.join(' ')}; do find "$SRC/$f" -type f -printf '%s\\n' 2>/dev/null; done | awk '{s+=$1} END {printf "%.0f", s}')
+    avail=$(df -B1 --output=avail "$DST" | tail -1 | tr -d ' ')
+    if [ "$need" -gt "$avail" ]; then echo "NO_SPACE $need $avail"; exit 4; fi
+  fi
+  printf '%s' "$TOKEN" > "$MARK.$TOKEN"
+  mv -n -T "$MARK.$TOKEN" "$MARK"
+  if [ "$(cat "$MARK")" != "$TOKEN" ]; then echo NOT_EMPTY; exit 3; fi
 fi
-if [ "$(df --output=source "$SRC" | tail -1)" != "$(df --output=source "$DST" | tail -1)" ]; then
-  need=$(for f in ${ORIGINALS_FOLDERS.join(' ')}; do find "$SRC/$f" -type f -printf '%s\\n' 2>/dev/null; done | awk '{s+=$1} END {printf "%.0f", s}')
-  avail=$(df -B1 --output=avail "$DST" | tail -1 | tr -d ' ')
-  if [ "$need" -gt "$avail" ]; then echo "NO_SPACE $need $avail"; exit 4; fi
-fi
-: > "$MARK"
 for f in ${ORIGINALS_FOLDERS.join(' ')}; do
   mkdir -p "$SRC/$f" "$DST/$f"
   cp -R --preserve=mode,timestamps "$SRC/$f/." "$DST/$f/"
@@ -388,14 +398,14 @@ for f in ${ORIGINALS_FOLDERS.join(' ')}; do
 done
 sync
 for f in ${ORIGINALS_FOLDERS.join(' ')}; do find "$SRC/$f" -mindepth 1 -delete; done
-rm -f "$MARK" /tmp/startos-src /tmp/startos-dst
+rm -f /tmp/startos-src /tmp/startos-dst
 echo MOVED
 `
 
 type ExecSub = {
   exec(
     cmd: string[],
-    opts?: { timeout?: number | null; abort?: AbortController },
+    opts?: { timeout?: number | null; abort?: AbortSignal },
   ): Promise<{
     exitCode: number | null
     stdout: string | Buffer
@@ -404,11 +414,11 @@ type ExecSub = {
 }
 
 /**
- * Moves the originals from where they are (`uploadApplied`) to where the user
- * wants them (`uploadLocation`), then records the new place. Call it in the
- * server's subcontainer with the server down. Throws when the move cannot be
- * done, which keeps the server from starting on an empty or half-filled folder;
- * the oneshot it runs in is retried, so freeing space is enough to continue.
+ * Completes the recorded transfer before the server starts or another location is chosen.
+ * The transfer ID binds partial destination data to its source and destination.
+ * Applied state becomes durable before the retry marker is removed.
+ * Only Immich may modify the originals folders during relocation.
+ * Call in the server's subcontainer with the server down.
  */
 export async function moveOriginals(
   effects: T.Effects,
@@ -431,122 +441,217 @@ export async function moveOriginals(
       name: label(to),
     })
   }
-  if (sameLocation(from, to)) return settled()
+  abort.throwIfAborted()
+  await storeJson.update(effects, (store) => {
+    if (!store || !sameLocation(store.uploadLocation, to))
+      throw new Error('Photo storage selection changed')
+    if (store.uploadTransfer || sameLocation(store.uploadApplied, to))
+      return store
+    if (!sameLocation(store.uploadApplied, from))
+      throw new Error('Photo storage source changed')
+    return {
+      ...store,
+      uploadTransfer: { id: randomBytes(16).toString('hex'), from, to },
+    }
+  })
+  const current = await storeJson.read().once()
+  if (!current || !sameLocation(current.uploadLocation, to))
+    throw new Error('Photo storage selection changed')
+  const transfer = current.uploadTransfer
+  if (!transfer) return settled()
+  if (!sameLocation(transfer.to, to))
+    throw new Error('Photo storage transfer destination changed')
 
-  status.result = 'loading'
-  status.message = i18n(
-    'Moving your photos and videos to ${name}. Immich starts when this is done; a large library can take hours.',
+  const failureMessage = i18n(
+    'Moving your photos and videos to ${name} was interrupted. Immich will resume the recorded move before starting. The service log has the details.',
     { name: label(to) },
   )
-  console.info(`Moving originals: ${root(from)} -> ${root(to)}`)
-  // Stopping the service stops the copy; the next start picks it up again.
-  const controller = new AbortController()
-  abort.addEventListener('abort', () => controller.abort())
-  const res = await serverSub.exec(
-    ['sh', '-c', MOVE_ORIGINALS, 'move-originals', root(from), root(to)],
-    { timeout: null, abort: controller },
-  )
-  const out = res.stdout.toString().trim().split('\n').pop() ?? ''
-  if (res.exitCode !== 0 || out !== 'MOVED') {
-    const gib = (bytes: string) => (Number(bytes) / 2 ** 30).toFixed(1)
-    const [code, need, avail] = out.split(' ')
-    status.result = 'failure'
-    status.message =
-      code === 'NOT_EMPTY'
-        ? i18n(
-            'The folder chosen on ${name} already has photos in it, so nothing was moved. Run Set Photo Storage Location and choose an empty folder.',
-            { name: label(to) },
-          )
-        : code === 'NO_SPACE'
+  if (!sameLocation(current.uploadApplied, to)) {
+    if (!sameLocation(transfer.from, from))
+      throw new Error('Photo storage transfer source changed')
+    status.result = 'loading'
+    status.message = i18n(
+      'Moving your photos and videos to ${name}. Immich starts when this is done; a large library can take hours.',
+      { name: label(to) },
+    )
+    console.info(`Moving originals: ${root(from)} -> ${root(to)}`)
+    abort.throwIfAborted()
+    const res = await serverSub.exec(
+      [
+        'sh',
+        '-c',
+        MOVE_ORIGINALS,
+        'move-originals',
+        root(from),
+        root(to),
+        transfer.id,
+      ],
+      { timeout: null, abort },
+    )
+    const out = res.stdout.toString().trim().split('\n').pop() ?? ''
+    if (res.exitCode !== 0 || out !== 'MOVED') {
+      const gib = (bytes: string) => (Number(bytes) / 2 ** 30).toFixed(1)
+      const [code, need, avail] = out.split(' ')
+      if (code === 'NOT_EMPTY' || code === 'NO_SPACE') {
+        await storeJson.update(effects, (store) =>
+          store?.uploadTransfer?.id === transfer.id
+            ? { ...store, uploadTransfer: null }
+            : store,
+        )
+      }
+      status.result = 'failure'
+      status.message =
+        code === 'NOT_EMPTY'
           ? i18n(
-              '${name} has ${avail} GiB free and your photos and videos need ${need} GiB, so nothing was moved. Free up space, or run Set Photo Storage Location to choose another place.',
-              { name: label(to), avail: gib(avail), need: gib(need) },
-            )
-          : i18n(
-              'Moving your photos and videos to ${name} failed, and Immich will try again. Nothing has been removed from where they were. The service log has the details.',
+              'The folder chosen on ${name} already has photos in it, so nothing was moved. Run Set Photo Storage Location and choose an empty folder.',
               { name: label(to) },
             )
-    console.error(
-      `Moving originals failed (${res.exitCode}): ${out} ${res.stderr.toString().trim()}`,
-    )
+          : code === 'NO_SPACE'
+            ? i18n(
+                '${name} has ${avail} GiB free and your photos and videos need ${need} GiB, so nothing was moved. Free up space, or run Set Photo Storage Location to choose another place.',
+                { name: label(to), avail: gib(avail), need: gib(need) },
+              )
+            : failureMessage
+      console.error(
+        `Moving originals failed (${res.exitCode}): ${out} ${res.stderr.toString().trim()}`,
+      )
+      throw new Error(status.message)
+    }
+    abort.throwIfAborted()
+    await storeJson.update(effects, (store) => {
+      if (store?.uploadTransfer?.id !== transfer.id)
+        throw new Error('Photo storage transfer changed')
+      return { ...store, uploadApplied: to }
+    })
+  }
+
+  const cleanup = await serverSub.exec(
+    [
+      'sh',
+      '-c',
+      'set -e; sync; MARK="$1/.startos-moving"; if [ -e "$MARK" ]; then [ "$(cat "$MARK")" = "$2" ]; rm -f "$MARK"; fi; rm -f "$1/.startos-moving.$2"; sync',
+      'finish-originals',
+      root(to),
+      transfer.id,
+    ],
+    { timeout: null, abort },
+  )
+  if (cleanup.exitCode !== 0) {
+    status.result = 'failure'
+    status.message = failureMessage
     throw new Error(status.message)
   }
   await storeJson.update(effects, (store) =>
-    store ? { ...store, uploadApplied: to } : null,
+    store?.uploadTransfer?.id === transfer.id
+      ? { ...store, uploadTransfer: null }
+      : store,
   )
-  console.info(`Moved originals: ${root(from)} -> ${root(to)}`)
+  console.info(`Moved originals: ${root(to)}`)
   settled()
 }
 
 /**
- * Rewrites the paths Immich recorded under a shared volume's old name to its
- * new one, for every volume renamed since Immich last ran with it, then
- * remembers the names. Call it with postgres up and the server down.
+ * Preserves asset identity across granted-volume renames, including unavailable volumes.
+ * The rename cursor and path-derived checksums commit with the paths.
+ * Exclusion prefixes must match the volume's case and glob escaping.
+ * Call with postgres up and the server down.
  *
- * A direct database write, because Immich has no API for it: changing a
- * library's import path there makes the next scan trash every photo under the
- * old path and import each again as new, without its albums, faces or edits.
- * Like {@link enforceSystemConfigDefaults} it depends on the schema, so
- * re-verify `asset.originalPath`, `asset_file.path` and `library.importPaths`
- * on every upstream version bump.
+ * Immich's library API re-imports moved photos under new asset identities.
+ * Recheck the asset path/checksum columns, asset_file.path, library path/exclusion
+ * arrays and system_metadata on upstream bumps.
  */
 export async function followRenamedVolumes(
-  effects: T.Effects,
   pgSub: PgExecSub,
   volumes: SharedVolume[],
 ): Promise<void> {
-  const known = (await storeJson.read((s) => s.sharedVolumeNames).once()) ?? {}
+  const metadataKey = sqlLiteral('startos-shared-volume-names')
+  const stored = await pgSub.execFail(
+    psqlCmd(
+      `SELECT COALESCE((SELECT value FROM system_metadata WHERE key = ${metadataKey}), '{}'::jsonb)`,
+      true,
+    ),
+  )
+  const known: Record<string, string> = JSON.parse(stored.stdout.toString())
+  if (
+    Object.keys(known).length === volumes.length &&
+    volumes.every((v) => known[v.id] === v.name)
+  )
+    return
+
+  const names = Object.fromEntries(volumes.map((v) => [v.id, v.name]))
   const renames = volumes
-    .filter((v) => v.mounted && known[v.id] && known[v.id] !== v.name)
+    .filter((v) => known[v.id] && known[v.id] !== v.name)
     .map((v) => [sharedVolumePath(known[v.id]), sharedVolumePath(v.name)])
 
+  let rewrite = ''
   if (renames.length) {
+    const matches = (column: string, from: string) =>
+      `${column} = ${sqlLiteral(from)} OR starts_with(${column}, ${sqlLiteral(`${from}/`)})`
+    const affected = (column: string, paths: string[][]) =>
+      paths.map(([from]) => `(${matches(column, from)})`).join(' OR ')
     // One CASE over every rename, so two volumes that swapped names are both
     // followed rather than the second undoing the first.
-    const under = (column: string) =>
-      renames
-        .map(([from]) => `starts_with(${column}, ${sqlLiteral(`${from}/`)})`)
-        .join(' OR ')
-    const moved = (column: string, exact: boolean) =>
-      `CASE ${renames
+    const moved = (column: string, paths: string[][]) =>
+      `CASE ${paths
         .map(
           ([from, to]) =>
-            `WHEN ${exact ? `${column} = ${sqlLiteral(from)} OR ` : ''}starts_with(${column}, ${sqlLiteral(`${from}/`)}) THEN ${sqlLiteral(to)} || substr(${column}, ${from.length + 1})`,
+            `WHEN ${matches(column, from)} THEN ${sqlLiteral(to)} || substr(${column}, char_length(${sqlLiteral(from)}) + 1)`,
         )
         .join(' ')} ELSE ${column} END`
-    const isRoot = renames
-      .map(([from]) => `p = ${sqlLiteral(from)}`)
-      .join(' OR ')
+    const escapeGlobPath = (path: string) =>
+      path.replace(/[\\*?[\]{}()!+@|]/g, (character) => `\\${character}`)
+    const globRenames = renames.flatMap(([from, to]) => {
+      const escapedFrom = escapeGlobPath(from)
+      const escapedTo = escapeGlobPath(to)
+      const paths = [[escapedFrom, escapedTo]]
+      if (!/[\\*?[\]{}()]/.test(from) && from !== escapedFrom)
+        paths.push([from, escapedTo])
+      return paths
+    })
 
-    await pgSub.execFail(
-      psqlCmd(`
-        BEGIN;
-        UPDATE asset SET "originalPath" = ${moved('"originalPath"', false)}
-          WHERE ${under('"originalPath"')};
-        UPDATE asset_file SET path = ${moved('path', false)}
-          WHERE ${under('path')};
-        UPDATE library SET "importPaths" = ARRAY(
-            SELECT ${moved('p', true)}
-            FROM unnest("importPaths") WITH ORDINALITY AS t(p, i) ORDER BY i)
-          WHERE EXISTS (
-            SELECT 1 FROM unnest("importPaths") AS p
-            WHERE ${isRoot} OR ${under('p')});
-        COMMIT;
-      `),
-    )
-    for (const [from, to] of renames)
-      console.info(`Shared volume renamed: ${from} -> ${to}`)
+    // Temporary checksums occupy 17 bytes, outside Immich's 20-byte SHA-1 namespace.
+    rewrite = `
+      CREATE EXTENSION IF NOT EXISTS pgcrypto;
+      UPDATE asset SET checksum = decode('00', 'hex') || uuid_send(id)
+        WHERE "checksumAlgorithm" = 'sha1-path'
+          AND (${affected('"originalPath"', renames)});
+      UPDATE asset AS a SET "originalPath" = m.path,
+          checksum = CASE WHEN a."checksumAlgorithm" = 'sha1-path'
+            THEN digest(convert_to('path:' || m.path, 'UTF8'), 'sha1')
+            ELSE a.checksum END
+        FROM (SELECT id, ${moved('"originalPath"', renames)} AS path
+              FROM asset WHERE ${affected('"originalPath"', renames)}) AS m
+        WHERE a.id = m.id;
+      UPDATE asset_file SET path = ${moved('path', renames)}
+        WHERE ${affected('path', renames)};
+      UPDATE library SET "importPaths" = ARRAY(
+          SELECT ${moved('p', renames)}
+          FROM unnest("importPaths") WITH ORDINALITY AS t(p, i) ORDER BY i),
+        "exclusionPatterns" = ARRAY(
+          SELECT ${moved('p', globRenames)}
+          FROM unnest("exclusionPatterns") WITH ORDINALITY AS t(p, i) ORDER BY i)
+        WHERE EXISTS (
+          SELECT 1 FROM unnest("importPaths") AS p
+          WHERE ${affected('p', renames)})
+        OR EXISTS (
+          SELECT 1 FROM unnest("exclusionPatterns") AS p
+          WHERE ${affected('p', globRenames)});
+    `
   }
 
-  // An offline volume keeps the name it was last mounted under, so its rename
-  // is still followed once it is back.
-  const names = Object.fromEntries(
-    volumes.map((v) => [v.id, (!v.mounted && known[v.id]) || v.name]),
+  await pgSub.execFail(
+    psqlCmd(`
+      BEGIN;
+      ${rewrite}
+      INSERT INTO system_metadata (key, value)
+        VALUES (${metadataKey}, ${sqlLiteral(JSON.stringify(names))}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+      COMMIT;
+    `),
+    { timeout: null },
   )
-  if (JSON.stringify(names) !== JSON.stringify(known))
-    await storeJson.update(effects, (store) =>
-      store ? { ...store, sharedVolumeNames: names } : null,
-    )
+  for (const [from, to] of renames)
+    console.info(`Shared volume renamed: ${from} -> ${to}`)
 }
 
 const immichBase = `http://localhost:${uiPort}/api`

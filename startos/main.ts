@@ -41,6 +41,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       exposedSources: s.exposedSources,
       smtp: s.smtp,
       uploadLocation: s.uploadLocation,
+      uploadAdoptionRevision: s.uploadAdoptionRevision,
     }))
     .const(effects)
   if (!store) throw new Error('store.json not found')
@@ -140,6 +141,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // main.
   const granted = await sdk.getSharedVolumes(effects).const()
   const sharedVolumes: SharedVolume[] = []
+  // Missing mounts do not suspend Immich's trash retention.
   for (const { id, name, readonly } of granted) {
     const outcome = await serverSub.tryMountSharedVolume({
       id,
@@ -236,7 +238,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         failure: i18n('The web interface is not ready'),
       },
       async (abort) => {
-        await followRenamedVolumes(effects, postgresSub, sharedVolumes)
+        await followRenamedVolumes(postgresSub, sharedVolumes)
         await moveOriginals(
           effects,
           serverSub,

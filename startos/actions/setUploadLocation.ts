@@ -1,6 +1,7 @@
 import { sdk } from '../sdk'
-import { storeJson } from '../fileModels/store.json'
+import { storeJson, UploadLocation } from '../fileModels/store.json'
 import { i18n } from '../i18n'
+import { normalizeUploadSubpath, sameLocation } from '../utils'
 
 const { InputSpec, Value, Variants } = sdk
 
@@ -66,7 +67,7 @@ const inputSpec = InputSpec.of({
           adopt: Value.toggle({
             name: i18n("The Photos Are Already There; Don't Move Anything"),
             description: i18n(
-              "Leave this off to have Immich move your photos and videos into the folder. Turn it on only when the folder already holds this Immich's photos and videos, for example after restoring Immich from a backup onto a new server and attaching the drive. Immich then uses the folder as it is, and will not start if its photos are not in it.",
+              "Leave this off to have Immich move your photos and videos into the folder. Turn it on only when the folder already holds this Immich's photos and videos, for example after restoring Immich from a backup onto a new server and attaching the drive. Immich uses the folder as it is; this does not verify that every photo is present.",
             ),
             default: false,
           }),
@@ -100,7 +101,11 @@ export const setUploadLocation = sdk.Action.withInput(
       ? {
           location: {
             selection: 'volume' as const,
-            value: { subfolder: location.subpath, adopt: false },
+            value: {
+              volume: location.volumeId,
+              subfolder: location.subpath,
+              adopt: false,
+            },
           },
         }
       : { location: { selection: 'local' as const, value: {} } }
@@ -110,36 +115,46 @@ export const setUploadLocation = sdk.Action.withInput(
   // start moves the originals from uploadApplied to it.
   async ({ effects, input }) => {
     const { location } = input
-    if (location.selection === 'local') {
-      await storeJson.update(effects, (store) =>
-        store ? { ...store, uploadLocation: null } : null,
+    let uploadLocation: UploadLocation = null
+    if (location.selection === 'volume') {
+      const grant = (await sdk.getSharedVolumes(effects).once()).find(
+        (v) => v.id === location.value.volume,
       )
-      return null
+      if (!grant || grant.readonly) {
+        throw new Error(
+          i18n(
+            'Immich needs read/write access to that shared volume. Change its access under Shared Volumes in StartOS, then run this action again.',
+          ),
+        )
+      }
+      uploadLocation = {
+        volumeId: grant.id,
+        subpath: normalizeUploadSubpath(location.value.subfolder),
+      }
     }
-
-    const grant = (await sdk.getSharedVolumes(effects).once()).find(
-      (v) => v.id === location.value.volume,
-    )
-    if (!grant || grant.readonly) {
-      throw new Error(
-        i18n(
-          'Immich needs read/write access to that shared volume. Change its access under Shared Volumes in StartOS, then run this action again.',
-        ),
-      )
-    }
-    const uploadLocation = {
-      volumeId: grant.id,
-      subpath: location.value.subfolder.replace(/^\/+|\/+$/g, ''),
-    }
-    await storeJson.update(effects, (store) =>
-      store
-        ? {
-            ...store,
-            uploadLocation,
-            ...(location.value.adopt ? { uploadApplied: uploadLocation } : {}),
-          }
-        : null,
-    )
+    const adopt = location.selection === 'volume' && location.value.adopt
+    await storeJson.update(effects, (store) => {
+      if (!store) return null
+      if (store.uploadTransfer) {
+        if (!adopt && sameLocation(store.uploadLocation, uploadLocation))
+          return store
+        throw new Error(
+          i18n(
+            'A photo storage move is in progress. Let it finish before changing the location or adopting a folder.',
+          ),
+        )
+      }
+      return {
+        ...store,
+        uploadLocation,
+        ...(adopt
+          ? {
+              uploadApplied: uploadLocation,
+              uploadAdoptionRevision: store.uploadAdoptionRevision + 1,
+            }
+          : {}),
+      }
+    })
     return null
   },
 )

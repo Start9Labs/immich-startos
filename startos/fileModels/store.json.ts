@@ -19,6 +19,11 @@ const uploadLocation = z
   .catch(null)
 export type UploadLocation = z.infer<typeof uploadLocation>
 
+const uploadTransfer = z
+  .looseObject({ id: z.string(), from: uploadLocation, to: uploadLocation })
+  .nullable()
+  .catch(null)
+
 const shape = z.looseObject({
   postgresPassword: z.string().optional().catch(undefined),
   primaryUrl: z.string().optional().catch(undefined),
@@ -36,14 +41,14 @@ const shape = z.looseObject({
   // The 'startos-managed' Immich API key, in plaintext — Immich stores only its hash.
   apiKey: z.string().optional().catch(undefined),
   nextcloudUsers: z.array(z.string()).optional().catch(undefined),
-  // Shared volume id to the name it was last mounted under, which is how a
-  // rename is told from a new grant. Replaced whole, never merged.
-  sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   // Where the user wants the originals (Set Photo Storage Location), and where
   // they are now. They differ from the moment the action is saved until the
   // move that the next start performs has finished.
   uploadLocation,
   uploadApplied: uploadLocation,
+  // An active transfer owns its destination until its applied state is durable.
+  uploadTransfer,
+  uploadAdoptionRevision: z.number().int().nonnegative().catch(0),
   // A null keyId is a request the user has not yet approved.
   dependentKeys: z.array(dependentKey).catch([]),
   // Superseded by `exposedSources`; read only by 3.1.0:1's migration.

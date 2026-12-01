@@ -49,18 +49,18 @@ Immich restarts and **moves the photos and videos it already has** to the new pl
 
 Things to know:
 
-- **Immich is unavailable during the move**, which can take hours for a large library. The **Photo Storage** health check says when it is moving and when it is done. Do not unplug the drive or shut the server down before then. If the move is interrupted anyway, nothing is lost: it starts again the next time Immich starts.
+- **Immich is unavailable during the move**, which can take hours for a large library. The **Photo Storage** health check says when it is moving and when it is done. Do not unplug the drive or shut the server down before then. If interrupted, Immich resumes the recorded transfer on its next start. Once a transfer starts, finish it before choosing another location or adopting a folder; its old source may already be partly emptied. Do not modify the originals folders from another service during a move.
 - **The new place needs enough free space** for everything. If it does not have it, nothing is moved, and the health check tells you how much is needed.
 - **Immich does not run without that volume.** If the drive is unplugged, or you remove Immich's access or make it read-only, Immich stops and the **Photo Storage** health check says why. It starts again once the volume is back.
 - **A backup of Immich no longer includes your photos and videos.** It still holds your albums, people and settings. **Back the volume up on its own**, or your photos have no backup.
 - Thumbnails stay on internal storage, so browsing stays quick on a slow drive.
-- **"The photos are already there; don't move anything"** is for one situation: the folder already holds this Immich's photos, for example after you restored Immich from a backup onto a new server and attached the drive. Leave it off otherwise.
+- **"The photos are already there; don't move anything"** is for one situation: the folder already holds this Immich's photos, for example after you restored Immich from a backup onto a new server and attached the drive. Leave it off otherwise. This trusts the selected folder: Immich checks its mount marker files, not that every photo is present.
 
 ### Photos on a shared volume
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
 2. Give Immich access to it, either there or on this service's **Shared Volumes** tab. Immich restarts by itself.
-3. Run **Manage External Libraries**, add a library, choose **Shared volume** as its source and pick the volume. List the folders that hold your photos, or leave the list empty to use the whole volume.
+3. Run **Manage External Libraries**, add a library, choose **Shared volume** as its source and pick the volume. List the folders that hold your photos, or leave the list empty to use the whole volume. For folder names the form rejects, use **Custom paths**, such as `/mnt/volumes/Photos/Family's Trip`; existing libraries using those names stay as Custom paths.
 
 Choose the access level with care:
 
@@ -70,8 +70,8 @@ Choose the access level with care:
 Things to know:
 
 - **Every Immich administrator can read the whole volume**, not only the folders you list.
-- **After renaming a volume in StartOS, restart Immich.** It then follows the new name by itself, and your albums, people and edits stay as they were.
-- **If a volume is offline** — an unplugged drive, a network share that is down — Immich keeps running and the **Shared Volumes** health check names what is missing. Its photos move to Immich's trash marked offline, and come back once the volume has returned and its library has been scanned again. Restart Immich when the volume is back.
+- **After renaming a volume in StartOS, restart Immich.** It then follows the new name by itself, and your albums, people and edits stay as they were. Absolute exclusions with the volume name's exact case and standard glob escaping are updated automatically. Check exclusions that use different case, alternate escaping or wildcards in the volume name before scanning again.
+- **If a volume is offline** — an unplugged drive, a network share that is down — Immich keeps running and the **Shared Volumes** health check names what is missing. A library scan moves its photos to Immich's trash marked offline. Restart Immich when the volume is back and scan its library again **before the trash retention period expires** to restore those records. Otherwise Immich permanently removes their records, including album membership, favorites and face assignments; the source files remain. Disabling trash allows this cleanup on the next deletion check. The same limit applies after revoking a grant.
 - **A backup of Immich does not include shared volumes.** Back the volume up on its own.
 - This is for photos that already live on the volume. To have Immich keep what you upload there too, see [Keeping your photos on a shared volume](#keeping-your-photos-on-a-shared-volume) above.
 
