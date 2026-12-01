@@ -70,6 +70,7 @@ Choose the access level with care:
 Things to know:
 
 - **Every Immich administrator can read the whole volume**, not only the folders you list.
+- **The folder Immich keeps your uploads in looks empty to external libraries** on the same volume, so they never import those photos a second time.
 - **Renaming a volume in StartOS changes nothing in Immich.** Immich knows each volume by a fixed id, which is what its own library settings show in place of the name. Manage External Libraries shows the name.
 - **A volume restored from a backup is a new volume.** Give Immich access to it, then run **Reattach Shared Volume**: pick the missing volume (shown by its last known name and libraries) and the restored one. Immich restarts and finds the photos again with their albums, people and favorites. Don't add a library on the restored volume first: a volume with indexed photos or libraries, including trash, or reserved for another reattachment is not offered.
 - **Giving access to the original later does not switch the libraries back.** The restored copy remains their source; the original is available by name for other libraries. To switch back, revoke the copy's grant and choose the unused original in Reattach Shared Volume. If the copy also holds uploaded photos, configure Photo Storage first.

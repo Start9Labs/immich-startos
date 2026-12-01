@@ -24,6 +24,8 @@ import {
   NEXTCLOUD_MOUNTPOINT,
   NEXTEXPLORER_MOUNTPOINT,
   ORIGINALS_FOLDERS,
+  PHOTO_STORAGE_PATH,
+  EMPTY_FOLDER_SUBPATH,
   sameLocation,
   SharedVolume,
   sharedVolumePath,
@@ -180,7 +182,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // folders are about to be mounted over it.
   const uploadRoot = (location: UploadLocation) =>
     location
-      ? `${sharedVolumePath(volumeOf(location)?.root ?? location.volumeId)}/${location.subpath}`
+      ? `${PHOTO_STORAGE_PATH}/${sameLocation(location, uploadTo) ? 'to' : 'from'}`
       : uploadTo
         ? LOCAL_ORIGINALS_PATH
         : MEDIA_PATH
@@ -224,15 +226,48 @@ export const main = sdk.setupMain(async ({ effects }) => {
     })
   }
 
-  // The two folders of originals come from the shared volume. Everything else
-  // under MEDIA_PATH stays on the `upload` volume.
-  if (uploadTo) {
-    const root = uploadRoot(uploadTo)
+  // Each photo storage folder on a shared volume is mounted at uploadRoot, then
+  // masked by an empty read-only folder in the whole-volume mount: an external
+  // library indexing that volume would otherwise import Immich's originals a
+  // second time, and permanently deleting such a duplicate deletes the original.
+  const storageFolders = [uploadTo, ...(moving ? [uploadFrom] : [])].filter(
+    (location) => location !== null,
+  )
+  if (storageFolders.length) {
     await serverSub.execFail([
       'mkdir',
       '-p',
-      ...ORIGINALS_FOLDERS.map((folder) => `${root}/${folder}`),
+      `${MEDIA_PATH}/${EMPTY_FOLDER_SUBPATH}`,
     ])
+  }
+  for (const location of storageFolders) {
+    const inVolume = `${sharedVolumePath(volumeOf(location)!.root)}/${location.subpath}`
+    await serverSub.execFail([
+      'mkdir',
+      '-p',
+      ...ORIGINALS_FOLDERS.map((folder) => `${inVolume}/${folder}`),
+    ])
+    const outcome = await serverSub.tryMountSharedVolume({
+      id: location.volumeId,
+      subpath: location.subpath,
+      mountpoint: uploadRoot(location),
+      readonly: false,
+    })
+    if (outcome.kind !== 'mounted')
+      throw new Error(`Shared volume ${location.volumeId} went away`)
+    await serverSub.mount(
+      sdk.Mounts.of().mountVolume({
+        volumeId: 'upload',
+        subpath: EMPTY_FOLDER_SUBPATH,
+        mountpoint: inVolume,
+        readonly: true,
+      }),
+    )
+  }
+
+  // The two folders of originals come from the shared volume. Everything else
+  // under MEDIA_PATH stays on the `upload` volume.
+  if (uploadTo) {
     for (const folder of ORIGINALS_FOLDERS) {
       const outcome = await serverSub.tryMountSharedVolume({
         id: uploadTo.volumeId,

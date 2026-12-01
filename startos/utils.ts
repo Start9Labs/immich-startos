@@ -398,6 +398,13 @@ export const ORIGINALS_FOLDERS = ['library', 'upload'] as const
 // onto a shared volume: the shared folders are mounted over MEDIA_PATH's, which
 // hides what is to be moved.
 export const LOCAL_ORIGINALS_PATH = '/mnt/startos-upload' as const
+// The photo storage folders on shared volumes, mounted on their own for the
+// move: their path in the whole-volume mount is masked.
+export const PHOTO_STORAGE_PATH = '/mnt/startos-photo-storage' as const
+// An empty folder of the `upload` volume, mounted read-only over the photo
+// storage folder in the whole-volume mount. External libraries that index the
+// volume never see Immich's own originals there.
+export const EMPTY_FOLDER_SUBPATH = '.startos-empty' as const
 
 export const normalizeUploadSubpath = (subpath: string) =>
   posix.normalize(subpath).replace(/\/$/, '')

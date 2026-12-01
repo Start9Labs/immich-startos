@@ -93,6 +93,8 @@ By default everything Immich stores is on the `upload` volume. **Set Photo Stora
 
 Thumbnails stay on internal storage so browsing does not wait on a slow drive. Because the folders are mounted at the paths Immich already uses, **nothing Immich recorded changes**: its database keeps the same paths wherever the files are.
 
+**The photo storage folder is masked in the whole-volume mount.** An empty read-only folder of the `upload` volume (`.startos-empty`) is mounted over `/mnt/volumes/<volume id>/<folder>`, so an external library indexing that volume, whether made in Manage External Libraries or in Immich's own settings, sees it empty. Otherwise it would import every uploaded original a second time, and permanently deleting such a duplicate would delete the original. During a move each storage folder is reached through its own mount under `/mnt/startos-photo-storage`.
+
 **Switching moves the data, at the next start.** `store.json` holds where the originals should be (`uploadLocation`) and where they are (`uploadApplied`). When they differ, the `before-server` oneshot — the server is not yet running — copies both folders to the new place, checks that every file arrived with its size, empties the old place, and records the new one. It works in every direction: internal to a volume, back again, and from one volume or folder to another.
 
 - **The source is emptied only after the whole copy is verified.** A persistent transfer id binds the source and destination to `.startos-moving`, whose token is published atomically. The marker remains through source cleanup, the applied-location write and its durability sync, and is then removed before the transfer record is cleared. Interrupted cleanup resumes the same transfer; a completed transfer is not replayed after a dependency restart.
@@ -128,7 +130,7 @@ One model, and **Immich's own configuration is not a file** — it lives in the 
 | `uploadApplied`          | The current location of originals                                                  |
 | `uploadTransfer`         | Active transfer id, source and destination; prevents retargeting during cleanup    |
 | `uploadAdoptionRevision` | Invalidates main on explicit adoption without reacting to ordinary move completion |
-| `volumeAliases`          | Requested logical-root-to-physical-volume bindings                                |
+| `volumeAliases`          | Requested logical-root-to-physical-volume bindings                                 |
 | `appliedVolumeAliases`   | Validated bindings used by mounts and library actions                              |
 
 `externalLibraries` is a superseded key, read only by the `3.1.0:1` migration that moved authority to `exposedSources`.
@@ -285,15 +287,15 @@ Init stores an address when none is stored, so this fires only when the hostname
 
 Seven checks, and at most four are displayed.
 
-| Check             | Displayed        | Method                                           | Grace |
-| ----------------- | ---------------- | ------------------------------------------------ | ----- |
-| `postgres`        | Hidden           | `pg_isready`                                     | —     |
-| `valkey`          | Hidden           | `valkey-cli ping`                                | —     |
-| `immich-ml`       | Hidden           | Its port is listening                            | —     |
-| `immich-server`   | "Web Interface"  | Port 2283 is listening                           | 40 s  |
-| `shared-volumes`  | "Shared Volumes" | Which granted volumes mounted, at start          | —     |
-| `upload-location` | "Photo Storage"  | Where the originals are, or the move in progress | —     |
-| `volume-reattachment` | "Reattach Shared Volume" | Unapplied request, retaining the current mounts on failure | — |
+| Check                 | Displayed                | Method                                                     | Grace |
+| --------------------- | ------------------------ | ---------------------------------------------------------- | ----- |
+| `postgres`            | Hidden                   | `pg_isready`                                               | —     |
+| `valkey`              | Hidden                   | `valkey-cli ping`                                          | —     |
+| `immich-ml`           | Hidden                   | Its port is listening                                      | —     |
+| `immich-server`       | "Web Interface"          | Port 2283 is listening                                     | 40 s  |
+| `shared-volumes`      | "Shared Volumes"         | Which granted volumes mounted, at start                    | —     |
+| `upload-location`     | "Photo Storage"          | Where the originals are, or the move in progress           | —     |
+| `volume-reattachment` | "Reattach Shared Volume" | Unapplied request, retaining the current mounts on failure | —     |
 
 **Reattach Shared Volume exists only while a request is unapplied.** It reports validation progress or failure and gates nothing. A failure leaves the API on the applied bindings; restart to retry or choose another replacement.
 
@@ -365,7 +367,7 @@ volumes:
   model-cache: /cache (immich-ml)
   startos: host side (store.json)
 shared_volumes: /mnt/volumes/<volume id> (server) # every granted volume; read-only or writable as granted; ids, so renames change no path
-upload_location: # set-upload-location; <folder>/library and <folder>/upload of a shared volume mounted over /usr/src/app/upload/{library,upload}
+upload_location: # set-upload-location; <folder>/library and <folder>/upload of a shared volume mounted over /usr/src/app/upload/{library,upload}; <folder> masked empty in /mnt/volumes
 file_models:
   - store.json # Immich's own config lives in its database, not a file
 startos_managed_env_vars:
