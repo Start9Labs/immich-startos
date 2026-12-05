@@ -52,6 +52,7 @@ Things to know:
 - **Immich is unavailable during the move**, which can take hours for a large library. The **Photo Storage** health check says when it is moving and when it is done. Do not unplug the drive or shut the server down before then. If interrupted, Immich resumes the recorded transfer on its next start. Once a transfer starts, finish it before choosing another location or adopting a folder; its old source may already be partly emptied. Do not modify the originals folders from another service during a move.
 - **The source and destination originals must not overlap.** A move into the current `library` or `upload` tree is refused before starting; choose a different storage folder.
 - **The new place needs enough free space** for everything. If it does not have it, nothing is moved, and the health check tells you how much is needed.
+- **Moving to an SMB share does not keep file permissions or filesystem timestamps.** The dates Immich already shows for your photos do not change.
 - **Immich does not run without that volume.** If the drive is unplugged, or you remove Immich's access or make it read-only, Immich stops and the **Photo Storage** health check says why. It starts again once the volume is back.
 - **A backup of Immich no longer includes your photos and videos.** It still holds your albums, people and settings. **Back the volume up on its own**, or your photos have no backup.
 - Thumbnails stay on internal storage, so browsing stays quick on a slow drive.

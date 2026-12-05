@@ -489,9 +489,15 @@ else
   mv -n -T "$MARK.$TOKEN" "$MARK"
   if [ "$(cat "$MARK")" != "$TOKEN" ]; then echo NOT_EMPTY; exit 3; fi
 fi
+# A destination without metadata ownership, such as CIFS, receives the data only.
+PRESERVE=--preserve=mode,timestamps
+PROBE="$DST/.startos-probe.$TOKEN"
+: > "$PROBE"
+{ touch -m -d @0 "$PROBE" && chmod 0640 "$PROBE"; } 2>/dev/null || PRESERVE=
+rm -f "$PROBE"
 for f in ${ORIGINALS_FOLDERS.join(' ')}; do
   mkdir -p "$SRC/$f" "$DST/$f"
-  cp -R --preserve=mode,timestamps "$SRC/$f/." "$DST/$f/"
+  cp -R $PRESERVE "$SRC/$f/." "$DST/$f/"
   list "$SRC/$f" > /tmp/startos-src; list "$DST/$f" > /tmp/startos-dst
   if [ -n "$(comm -23 /tmp/startos-src /tmp/startos-dst | head -1)" ]; then echo MISMATCH; exit 5; fi
 done
