@@ -122,6 +122,7 @@ export const manifest = setupManifest({
   donationUrl: 'https://opencollective.com/immich',
   description: { short, long },
   volumes: ['startos', 'upload', 'db', 'model-cache'],
+  sharedVolumes: true,
   images: {
     'immich-server': mutable(
       serverImageConfigs[variantKey] ?? serverImageConfigs.generic,
