@@ -17,7 +17,6 @@ import {
   existingApiKeyIds,
   FILEBROWSER_MOUNTPOINT,
   getPostgresEnv,
-  holdsPhotoStorage,
   immichApi,
   LOCAL_ORIGINALS_PATH,
   MEDIA_PATH,
@@ -32,6 +31,7 @@ import {
   SharedVolume,
   sharedVolumePath,
   sharedVolumeRoots,
+  unsupportedPhotoStorageMessage,
   UploadStatus,
   uploadMoveOverlaps,
   uploadOverlapMessage,
@@ -219,18 +219,15 @@ export const main = sdk.setupMain(async ({ effects }) => {
             : null
     })
     .find((problem) => problem !== null)
-  // A recorded transfer finishes first; moving off a network volume still works.
-  const uploadTarget =
-    uploadTo && !(await storeJson.read((s) => s.uploadTransfer).once())
-      ? volumeOf(uploadTo)
-      : undefined
+  const uploadTarget = volumeOf(uploadTo)
+  const unsupportedTarget = unsupportedPhotoStorageMessage(uploadTarget)
+  const resumingUnsupportedTransfer = unsupportedTarget
+    ? await storeJson.read((s) => s.uploadTransfer !== null).const(effects)
+    : false
   const uploadProblem = uploadMoveOverlaps(uploadFrom, uploadTo)
     ? uploadOverlapMessage()
-    : uploadTarget && !holdsPhotoStorage(uploadTarget)
-      ? i18n(
-          '${name}, chosen for your photos and videos, is a network share, so Immich is not running. Immich cannot keep uploads on a network share. Run Set Photo Storage Location and choose another place.',
-          { name: uploadTarget.name },
-        )
+    : !resumingUnsupportedTransfer && unsupportedTarget
+      ? unsupportedTarget
       : unavailableUploadVolume
   if (uploadProblem) {
     return sdk.Daemons.of(effects).addHealthCheck('upload-location', {
@@ -318,6 +315,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           {
             from: uploadFrom,
             to: uploadTo,
+            target: uploadTarget,
             root: uploadRoot,
             label: uploadLabel,
           },

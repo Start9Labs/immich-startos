@@ -456,9 +456,21 @@ export function uploadMoveOverlaps(
   )
 }
 
+type PhotoStorageGrant = Pick<T.GrantedSharedVolume, 'kind' | 'name'>
+
 /** Whether photo storage may live on the volume. Network volumes refuse the mtime Immich sets on each upload. */
-export const holdsPhotoStorage = (volume: { kind: string }) =>
+export const holdsPhotoStorage = (volume: Pick<PhotoStorageGrant, 'kind'>) =>
   volume.kind !== 'network'
+
+export function unsupportedPhotoStorageMessage(
+  volume: PhotoStorageGrant | undefined,
+) {
+  if (!volume || holdsPhotoStorage(volume)) return null
+  return i18n(
+    '${name}, chosen for your photos and videos, is a network share, so Immich is not running. Immich cannot keep uploads on a network share. Run Set Photo Storage Location and choose another place.',
+    { name: volume.name },
+  )
+}
 
 export const uploadOverlapMessage = () =>
   i18n(
@@ -528,6 +540,7 @@ type ExecSub = {
  * Applied state becomes durable before the retry marker is removed.
  * Only Immich may modify the originals folders during relocation.
  * Same-volume originals subtrees cannot intersect during relocation.
+ * Only an existing journal can authorize a transfer to a network volume.
  * Call in the server's subcontainer with the server down.
  */
 export async function moveOriginals(
@@ -536,6 +549,7 @@ export async function moveOriginals(
   move: {
     from: UploadLocation
     to: UploadLocation
+    target: PhotoStorageGrant | undefined
     // Available only while copy or transfer cleanup is pending.
     root: (location: UploadLocation) => string
     // What to call a location in a message.
@@ -544,7 +558,7 @@ export async function moveOriginals(
   status: UploadStatus,
   abort: AbortSignal,
 ): Promise<void> {
-  const { from, to, root, label } = move
+  const { from, to, target, root, label } = move
   const settled = () => {
     status.result = 'success'
     status.message = i18n('Photos and videos are stored on ${name}', {
@@ -564,6 +578,12 @@ export async function moveOriginals(
       return store
     if (!sameLocation(store.uploadApplied, from))
       throw new Error('Photo storage source changed')
+    const targetProblem = unsupportedPhotoStorageMessage(target)
+    if (targetProblem) {
+      status.result = 'failure'
+      status.message = targetProblem
+      throw new Error(targetProblem)
+    }
     return {
       ...store,
       uploadTransfer: { id: randomBytes(16).toString('hex'), from, to },

@@ -131,17 +131,17 @@ export const setUploadLocation = sdk.Action.withInput(
       const grant = (await sdk.getSharedVolumes(effects).once()).find(
         (v) => v.id === location.value.volume,
       )
+      if (grant && !holdsPhotoStorage(grant)) {
+        throw new Error(
+          i18n(
+            "Immich cannot keep photos and videos on a network share: StartOS does not let it set the file dates it records for each upload. Choose Immich's own storage or another shared volume.",
+          ),
+        )
+      }
       if (!grant || grant.readonly) {
         throw new Error(
           i18n(
             'Immich needs read/write access to that shared volume. Change its access under Shared Volumes in StartOS, then run this action again.',
-          ),
-        )
-      }
-      if (!holdsPhotoStorage(grant)) {
-        throw new Error(
-          i18n(
-            "Immich cannot keep photos and videos on a network share: StartOS does not let it set the file dates it records for each upload. Choose Immich's own storage or another shared volume.",
           ),
         )
       }
