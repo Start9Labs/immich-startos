@@ -102,7 +102,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     !store.uploadSettled && moving && uploadFrom === null && uploadTo !== null
 
   let serverMounts = sdk.Mounts.of().mountVolume({
-    volumeId: 'upload',
+    volume: sdk.volumes.upload,
     mountpoint: MEDIA_PATH,
     readonly: false,
     subpath: null,
@@ -111,7 +111,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // shared volume reaches the local originals through a second mount.
   if (localOriginalsMounted) {
     serverMounts = serverMounts.mountVolume({
-      volumeId: 'upload',
+      volume: sdk.volumes.upload,
       mountpoint: LOCAL_ORIGINALS_PATH,
       readonly: false,
       subpath: null,

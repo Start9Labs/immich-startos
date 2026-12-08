@@ -81,7 +81,7 @@ export function getPostgresSub(effects: T.Effects) {
     effects,
     { imageId: 'postgres' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'db',
+      volume: sdk.volumes.db,
       mountpoint: POSTGRES_PATH,
       readonly: false,
       subpath: null,
@@ -124,14 +124,14 @@ export function getRandomPassword() {
 }
 
 export const serverMounts = sdk.Mounts.of().mountVolume({
-  volumeId: 'upload',
+  volume: sdk.volumes.upload,
   mountpoint: '/usr/src/app/upload',
   readonly: false,
   subpath: null,
 })
 
 export const dbMounts = sdk.Mounts.of().mountVolume({
-  volumeId: 'db',
+  volume: sdk.volumes.db,
   mountpoint: POSTGRES_PATH,
   readonly: false,
   subpath: null,
@@ -160,7 +160,7 @@ export async function createCoreSubs(
       effects,
       { imageId: 'immich-ml' },
       sdk.Mounts.of().mountVolume({
-        volumeId: 'model-cache',
+        volume: sdk.volumes['model-cache'],
         mountpoint: '/cache',
         readonly: false,
         subpath: null,
@@ -424,7 +424,7 @@ export async function maskPhotoStoragePaths(
   let mounts = sdk.Mounts.of()
   for (const mountpoint of paths)
     mounts = mounts.mountVolume({
-      volumeId: 'upload',
+      volume: sdk.volumes.upload,
       subpath: EMPTY_FOLDER_SUBPATH,
       mountpoint,
       readonly: true,
