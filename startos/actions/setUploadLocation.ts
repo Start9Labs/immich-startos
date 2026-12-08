@@ -2,6 +2,7 @@ import { sdk } from '../sdk'
 import { storeJson, UploadLocation } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import {
+  holdsPhotoStorage,
   normalizeUploadSubpath,
   sameLocation,
   uploadMoveOverlaps,
@@ -30,23 +31,28 @@ const inputSpec = InputSpec.of({
             const current = await storeJson
               .read((s) => s.uploadLocation?.volumeId)
               .once()
-            const writable = grants.filter((v) => !v.readonly)
+            const usable = grants.filter(
+              (v) => !v.readonly && holdsPhotoStorage(v),
+            )
             return {
               name: i18n('Shared Volume'),
               description: i18n(
                 'The shared volume to keep photos and videos on. Only volumes Immich has read/write access to can be chosen; give it access under Shared Volumes in StartOS.',
               ),
               default:
-                (writable.find((v) => v.id === current) ?? writable[0])?.id ??
-                null,
+                (usable.find((v) => v.id === current) ?? usable[0])?.id ?? null,
               values: Object.fromEntries(
                 grants.map((v) => [
                   v.id,
-                  v.readonly ? `${v.name} (${i18n('read-only')})` : v.name,
+                  !holdsPhotoStorage(v)
+                    ? `${v.name} (${i18n('network share')})`
+                    : v.readonly
+                      ? `${v.name} (${i18n('read-only')})`
+                      : v.name,
                 ]),
               ),
               disabled: grants.length
-                ? grants.filter((v) => v.readonly).map((v) => v.id)
+                ? grants.filter((v) => !usable.includes(v)).map((v) => v.id)
                 : i18n(
                     'Immich has no access to a shared volume yet. Give it access under Shared Volumes in StartOS, then run this action again.',
                   ),
@@ -129,6 +135,13 @@ export const setUploadLocation = sdk.Action.withInput(
         throw new Error(
           i18n(
             'Immich needs read/write access to that shared volume. Change its access under Shared Volumes in StartOS, then run this action again.',
+          ),
+        )
+      }
+      if (!holdsPhotoStorage(grant)) {
+        throw new Error(
+          i18n(
+            "Immich cannot keep photos and videos on a network share: StartOS does not let it set the file dates it records for each upload. Choose Immich's own storage or another shared volume.",
           ),
         )
       }

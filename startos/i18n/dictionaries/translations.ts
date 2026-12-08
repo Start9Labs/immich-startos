@@ -133,6 +133,9 @@ export default {
     145: 'La reasociación no se aplicó. Las rutas indexadas aún usan ${names}. Elija otro reemplazo.',
     146: 'No se pudo aplicar la reasociación del volumen compartido. Reinicie Immich para volver a intentarlo o elija otro reemplazo. Consulte el registro del servicio para más información.',
     147: 'Los originales de origen y destino se solapan. Elija otra carpeta para almacenar las fotos.',
+    148: 'recurso de red',
+    149: 'Immich no puede guardar fotos y vídeos en un recurso compartido de red: StartOS no le permite establecer las fechas de archivo que registra para cada subida. Elija el almacenamiento propio de Immich u otro volumen compartido.',
+    150: '${name}, elegido para sus fotos y vídeos, es un recurso compartido de red, por lo que Immich no está en ejecución. Immich no puede guardar subidas en un recurso compartido de red. Ejecute Establecer ubicación de almacenamiento de fotos y elija otro lugar.',
   },
   de_DE: {
     0: 'Starte Immich',
@@ -266,6 +269,9 @@ export default {
     145: 'Die erneute Zuordnung wurde nicht angewendet. Indexierte Pfade verwenden noch ${names}. Wählen Sie einen anderen Ersatz.',
     146: 'Die erneute Zuordnung des geteilten Volumes konnte nicht angewendet werden. Starten Sie Immich zum Wiederholen neu oder wählen Sie einen anderen Ersatz. Einzelheiten stehen im Dienstprotokoll.',
     147: 'Die Originale an Quelle und Ziel überschneiden sich. Wählen Sie einen anderen Ordner für den Fotospeicher.',
+    148: 'Netzwerkfreigabe',
+    149: 'Immich kann Fotos und Videos nicht auf einer Netzwerkfreigabe speichern: StartOS erlaubt dort nicht, die Dateidaten zu setzen, die Immich für jeden Upload speichert. Wählen Sie Immichs eigenen Speicher oder ein anderes geteiltes Volume.',
+    150: '${name}, gewählt für Ihre Fotos und Videos, ist eine Netzwerkfreigabe, daher läuft Immich nicht. Immich kann Uploads nicht auf einer Netzwerkfreigabe speichern. Führen Sie Speicherort für Fotos festlegen aus und wählen Sie einen anderen Ort.',
   },
   pl_PL: {
     0: 'Uruchamianie Immich',
@@ -399,6 +405,9 @@ export default {
     145: 'Ponowne podłączenie nie zostało zastosowane. Zindeksowane ścieżki nadal używają ${names}. Wybierz inny wolumin zastępczy.',
     146: 'Nie można zastosować ponownego podłączenia woluminu współdzielonego. Uruchom Immich ponownie, aby spróbować jeszcze raz, lub wybierz inny wolumin zastępczy. Szczegóły znajdują się w dzienniku usługi.',
     147: 'Oryginały w lokalizacji źródłowej i docelowej nakładają się. Wybierz inny folder przechowywania zdjęć.',
+    148: 'udział sieciowy',
+    149: 'Immich nie może przechowywać zdjęć i filmów w udziale sieciowym: StartOS nie pozwala mu ustawić dat plików, które zapisuje dla każdego przesłania. Wybierz własną pamięć Immich lub inny wolumin współdzielony.',
+    150: '${name}, wybrany na Twoje zdjęcia i filmy, jest udziałem sieciowym, więc Immich nie działa. Immich nie może przechowywać przesłanych plików w udziale sieciowym. Uruchom Ustaw miejsce przechowywania zdjęć i wybierz inne miejsce.',
   },
   fr_FR: {
     0: "Démarrage d'Immich",
@@ -532,5 +541,8 @@ export default {
     145: 'La réassociation n’a pas été appliquée. Des chemins indexés utilisent encore ${names}. Choisissez un autre remplacement.',
     146: 'Impossible d’appliquer la réassociation du volume partagé. Redémarrez Immich pour réessayer ou choisissez un autre remplacement. Consultez le journal du service pour les détails.',
     147: 'Les originaux à la source et à la destination se chevauchent. Choisissez un autre dossier de stockage des photos.',
+    148: 'partage réseau',
+    149: 'Immich ne peut pas conserver les photos et vidéos sur un partage réseau : StartOS ne lui permet pas d’y définir les dates de fichier qu’il enregistre pour chaque envoi. Choisissez le stockage propre d’Immich ou un autre volume partagé.',
+    150: "${name}, choisi pour vos photos et vidéos, est un partage réseau ; Immich ne fonctionne donc pas. Immich ne peut pas conserver les envois sur un partage réseau. Exécutez Définir l'emplacement de stockage des photos et choisissez un autre endroit.",
   },
 } satisfies Record<string, LangDict>

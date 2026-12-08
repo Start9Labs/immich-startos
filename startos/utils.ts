@@ -456,6 +456,10 @@ export function uploadMoveOverlaps(
   )
 }
 
+/** Whether photo storage may live on the volume. Network volumes refuse the mtime Immich sets on each upload. */
+export const holdsPhotoStorage = (volume: { kind: string }) =>
+  volume.kind !== 'network'
+
 export const uploadOverlapMessage = () =>
   i18n(
     'The source and destination originals overlap. Choose a different photo storage folder.',

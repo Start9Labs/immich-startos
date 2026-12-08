@@ -155,6 +155,9 @@ const dict = {
   'Reattachment was not applied. Indexed paths still use ${names}. Choose another replacement.': 145,
   'Shared volume reattachment could not be applied. Restart Immich to retry or choose another replacement. See the service log for details.': 146,
   'The source and destination originals overlap. Choose a different photo storage folder.': 147,
+  'network share': 148,
+  "Immich cannot keep photos and videos on a network share: StartOS does not let it set the file dates it records for each upload. Choose Immich's own storage or another shared volume.": 149,
+  '${name}, chosen for your photos and videos, is a network share, so Immich is not running. Immich cannot keep uploads on a network share. Run Set Photo Storage Location and choose another place.': 150,
 } as const
 
 /**
