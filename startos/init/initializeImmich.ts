@@ -11,10 +11,7 @@ import { storeJson } from '../fileModels/store.json'
 
 export const initializeImmich = sdk.setupOnInit(async (effects, kind) => {
   if (kind !== 'install') {
-    await storeJson.merge(
-      effects,
-      kind === 'restore' ? { regenerateDerivedFiles: true } : {},
-    )
+    await storeJson.merge(effects, {})
     return
   }
 

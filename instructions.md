@@ -7,7 +7,7 @@
 ## What you get on StartOS
 
 - A full Immich stack — the Immich server, its machine-learning sidecar, a Postgres database with the vector extensions Immich needs, and a Valkey cache — exposed as the **Web UI** interface.
-- Photo and video storage on a dedicated `upload` volume, included in StartOS backups (the database is captured separately via `pg_dump`; thumbnails and transcoded videos are left out and rebuilt after a restore) — or, if you choose, on a StartOS **shared volume** such as an external drive.
+- Photo and video storage on a dedicated `upload` volume, included in StartOS backups with the database but without thumbnails and transcoded videos — or, if you choose, on a StartOS **shared volume** such as an external drive.
 - A hardware-acceleration variant (`generic`, `cuda`, `rocm`, `openvino`) chosen **automatically** by StartOS from the GPU it detects — there is no manual picker. NVIDIA GPUs get `cuda`, discrete AMD GPUs get `rocm`, Intel GPUs get `openvino`, and everything else gets the CPU-only `generic`. **Integrated AMD graphics (such as the Radeon 680M in many Ryzen mini-PCs and laptops) deliberately get `generic`, not `rocm`** — ROCm is unreliable on integrated GPUs and would leave machine learning broken. **NVIDIA acceleration also depends on your StartOS image:** the `cuda` variant is used only when StartOS was installed from a `-nvidia` image (which ships the NVIDIA driver); on the standard or `-nonfree` images an NVIDIA card isn't detected and Immich uses `generic`. Immich's machine-learning features (smart search, facial recognition) need a modern CPU — `x86-64-v2` on x86 servers, or any `aarch64` board. On older x86 hardware the machine-learning container won't start, but the rest of Immich keeps working. Immich is resource-intensive: expect substantial CPU and RAM use while it indexes your photo library for the first time.
 - Photos you already keep on a StartOS **shared volume** can be shown in Immich without copying them.
 - Optional integration with **NextExplorer**, **FileBrowser Quantum** and **Nextcloud** as sources for external photo libraries.
@@ -98,6 +98,10 @@ A few Immich settings are reasserted by StartOS on every start and cannot be cha
 
 All other Immich settings — users, storage templates, machine-learning tuning, job queues, jobs, sharing — are configured normally from inside the Immich admin UI.
 
-After a restore from a backup, Immich regenerates every thumbnail and transcoded video once it starts. Until it finishes, the timeline shows blank tiles and some videos don't play; a large library can take hours.
-
 Immich's own scheduled database dumps start off, because StartOS backups already include the database. You can turn them on under **Administration → Settings → Backup Settings** if you want nightly restore points you can restore from Immich's Maintenance page. The dumps are stored with your photos, so they also make StartOS backups larger.
+
+### Rebuild previews after a restore
+
+1. Make sure Immich can read the originals. If you keep photos on a separate volume or service, restore and reconnect that source first. Restore any items from **Trash** that you want to rebuild; the jobs skip items still in Trash.
+2. In Immich, sign in as an admin and open **Administration → Job Queues**. Choose **All** on **Generate Thumbnails** and on **Transcode videos**. Do not choose **Missing**: Immich still has database entries for files left out of the backup.
+3. Let both jobs finish. Blank tiles and some videos that won't play are expected while the jobs run; large libraries can take hours. If a job is interrupted or you reconnect another source or recover more items from Trash later, run the jobs again.

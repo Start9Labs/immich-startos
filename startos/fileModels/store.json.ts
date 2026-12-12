@@ -55,9 +55,6 @@ const shape = z.looseObject({
   volumeAliases: z.record(z.string(), z.string()).catch({}),
   // Only before-server advances this map after checking every vacated root.
   appliedVolumeAliases: z.record(z.string(), z.string()).catch({}),
-  // Set by a restore, whose backup holds no thumbnails or transcodes; cleared
-  // once Immich has queued their regeneration.
-  regenerateDerivedFiles: z.boolean().catch(false),
   // A null keyId is a request the user has not yet approved.
   dependentKeys: z.array(dependentKey).catch([]),
   // Superseded by `exposedSources`; read only by 3.1.0:1's migration.
