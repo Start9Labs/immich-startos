@@ -8,6 +8,7 @@ import { i18n } from './i18n'
 import { primaryUrl } from './primaryUrl'
 import { sdk } from './sdk'
 import {
+  DERIVED_FILE_QUEUES,
   applyVolumeAliases,
   buildCoreDaemons,
   createCoreSubs,
@@ -401,6 +402,30 @@ export const main = sdk.setupMain(async ({ effects }) => {
             }),
         },
         requires: ['immich-server', 'cache-nextcloud-users'],
+      })
+      .addOneshot('regenerate-derived-files', {
+        subcontainer: serverSub,
+        exec: {
+          fn: async () => {
+            if (!(await storeJson.read((s) => s.regenerateDerivedFiles).once()))
+              return null
+            await withAdminApiKey(
+              postgresSub,
+              'startos-regenerate',
+              async ({ token }) => {
+                for (const queue of DERIVED_FILE_QUEUES) {
+                  await immichApi(`/jobs/${queue}`, token, {
+                    method: 'PUT',
+                    body: { command: 'start', force: true },
+                  })
+                }
+              },
+            )
+            await storeJson.merge(effects, { regenerateDerivedFiles: false })
+            return null
+          },
+        },
+        requires: ['immich-server', 'reconcile-dependent-keys'],
       })
       // A "disabled" SMTP selection deliberately leaves Immich's existing
       // credentials in place rather than clearing them.
