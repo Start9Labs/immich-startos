@@ -324,12 +324,13 @@ A web-interface failure after the grace period is the application: most often th
 Mixed, and the exclusion is the important part.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the password from `store.json`, with the vector extension preloaded so the index types restore.
-- **`upload` and `startos` are copied wholesale** — every photo and video you have uploaded, plus the package's own state.
-- **Originals kept on a shared volume are not in this backup.** With Set Photo Storage Location pointing at a shared volume, the backup holds the database, thumbnails and settings but not the photos and videos themselves. Back the volume up on its own, and restore both: a restore of Immich alone gives a library whose photos are all missing. On another server the volume has a new id, so after restoring, run the action with "the photos are already there" switched on.
+- **`upload` and `startos` are copied.** They hold the originals kept on package storage and the package's own state, respectively.
+- **Thumbnails and transcoded videos are excluded.** The backup skips the owner folders under `thumbs/` and the `<asset-id>.mp4` transcodes under `encoded-video/`. It preserves the `.immich` mount markers required for startup and the `<uuid>-MP.mp4` motion-photo originals. The restored database still lists the omitted files, so Immich's **Missing** jobs skip them. Follow [Rebuild previews after a restore](instructions.md#rebuild-previews-after-a-restore) once the originals are available.
+- **Originals kept on a shared volume are not in this backup.** With Set Photo Storage Location pointing at a shared volume, the backup holds the database and settings but not the photos and videos themselves. Back the volume up on its own, and restore both: a restore of Immich alone gives a library whose photos are all missing. On another server the volume has a new id, so after restoring, run the action with "the photos are already there" switched on.
 - **`model-cache` is excluded.** The models are re-downloadable, and including them would add gigabytes to every backup for nothing.
 - **External library files are never in this backup.** They live on the source service's volume, and that service backs them up; a shared volume is backed up on its own. A shared volume restored on another server has a new id: grant it to Immich and run Reattach Shared Volume before adding any library on it.
 
-**Expect this backup to be large** — it is the whole photo library. Restore returns the library, the database and the settings; the ML models re-download on first use.
+**Expect this backup to be large** if the originals are on package storage. The ML models re-download on first use.
 
 ## Limitations and Differences
 

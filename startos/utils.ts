@@ -397,6 +397,11 @@ export async function enforceSystemConfigDefaults(
 // and Immich's own database dumps stay on the `upload` volume.
 export const MEDIA_PATH = '/usr/src/app/upload' as const
 export const ORIGINALS_FOLDERS = ['library', 'upload'] as const
+// Backups keep the `.immich` markers and `-MP.mp4` motion-photo originals.
+export const DERIVED_FILE_EXCLUDES = [
+  '/thumbs/*/',
+  '/encoded-video/**[0-9a-f].mp4',
+]
 // The `upload` volume a second time, mounted while originals are being moved
 // onto a shared volume: the shared folders are mounted over MEDIA_PATH's, which
 // hides what is to be moved.

@@ -1,6 +1,11 @@
 import { storeJson } from './fileModels/store.json'
 import { sdk } from './sdk'
-import { POSTGRES_DB, POSTGRES_PATH, POSTGRES_USER } from './utils'
+import {
+  DERIVED_FILE_EXCLUDES,
+  POSTGRES_DB,
+  POSTGRES_PATH,
+  POSTGRES_USER,
+} from './utils'
 
 export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
   sdk.Backups.withPgDump({
@@ -19,5 +24,7 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
     pgOptions: '-c shared_preload_libraries=vchord',
   })
     .addVolume('startos')
-    .addVolume('upload'),
+    .addVolume('upload', {
+      backupOptions: { delete: true, exclude: DERIVED_FILE_EXCLUDES },
+    }),
 )
