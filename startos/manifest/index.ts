@@ -6,7 +6,7 @@ const variant = process.env.VARIANT || 'generic'
 type Mutable<T> = { -readonly [K in keyof T]: Mutable<T[K]> }
 const mutable = <T>(value: T): Mutable<T> => value as Mutable<T>
 
-const IMMICH_VERSION = 'v3.4.1'
+const IMMICH_VERSION = 'v3.4.3'
 
 const mlImageConfigs = {
   generic: {
@@ -138,7 +138,7 @@ export const manifest = setupManifest({
     },
     valkey: {
       source: {
-        dockerTag: 'valkey/valkey:9.2.0-alpine',
+        dockerTag: 'valkey/valkey:9.2.2-alpine',
       },
       arch: ['x86_64', 'aarch64'],
       emulateMissing: false,
