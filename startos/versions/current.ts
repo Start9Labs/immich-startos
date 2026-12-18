@@ -1,13 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '3.4.3:0',
+  version: '3.4.3:1',
   releaseNotes: {
-    en_US: `Updated Immich to 3.4.3. Fixes a critical vulnerability that let an uploaded file run code on the server, plus several web and hardware-transcoding fixes. Update promptly. Full notes: https://github.com/immich-app/immich/releases/tag/v3.4.3 and https://github.com/immich-app/immich/releases/tag/v3.4.2`,
-    es_ES: `Immich actualizado a 3.4.3. Corrige una vulnerabilidad crítica que permitía que un archivo subido ejecutara código en el servidor, además de varias correcciones web y de transcodificación por hardware. Actualice cuanto antes. Notas completas: https://github.com/immich-app/immich/releases/tag/v3.4.3 y https://github.com/immich-app/immich/releases/tag/v3.4.2`,
-    de_DE: `Immich auf 3.4.3 aktualisiert. Behebt eine kritische Sicherheitslücke, durch die eine hochgeladene Datei Code auf dem Server ausführen konnte, sowie mehrere Fehler in der Weboberfläche und bei der Hardware-Transkodierung. Bitte zeitnah aktualisieren. Vollständige Hinweise: https://github.com/immich-app/immich/releases/tag/v3.4.3 und https://github.com/immich-app/immich/releases/tag/v3.4.2`,
-    pl_PL: `Zaktualizowano Immich do 3.4.3. Naprawia krytyczną lukę, która pozwalała przesłanemu plikowi uruchomić kod na serwerze, a także kilka błędów interfejsu WWW i sprzętowej transkodacji. Zaktualizuj jak najszybciej. Pełne informacje: https://github.com/immich-app/immich/releases/tag/v3.4.3 oraz https://github.com/immich-app/immich/releases/tag/v3.4.2`,
-    fr_FR: `Immich mis à jour vers 3.4.3. Corrige une vulnérabilité critique qui permettait à un fichier téléversé d'exécuter du code sur le serveur, ainsi que plusieurs problèmes de l'interface web et du transcodage matériel. Mettez à jour rapidement. Notes complètes : https://github.com/immich-app/immich/releases/tag/v3.4.3 et https://github.com/immich-app/immich/releases/tag/v3.4.2`,
+    en_US:
+      'A service asking for access to an Immich account can now show the Approve Access task on its own page and open it with the account it names already selected.',
+    es_ES:
+      'Un servicio que solicita acceso a una cuenta de Immich ahora puede mostrar la tarea «Aprobar acceso» en su propia página y abrirla con la cuenta que indica ya seleccionada.',
+    de_DE:
+      'Ein Dienst, der Zugriff auf ein Immich-Konto anfragt, kann die Aufgabe „Zugriff genehmigen“ jetzt auf seiner eigenen Seite anzeigen und sie mit dem von ihm genannten Konto als Auswahl öffnen.',
+    pl_PL:
+      'Usługa prosząca o dostęp do konta Immich może teraz pokazać zadanie „Zatwierdź dostęp” na własnej stronie i otworzyć je z już wybranym kontem, które wskazała.',
+    fr_FR:
+      "Un service qui demande l'accès à un compte Immich peut désormais afficher la tâche « Approuver l'accès » sur sa propre page et l'ouvrir avec le compte qu'il indique déjà sélectionné.",
   },
   migrations: {
     up: async ({ effects }) => {},

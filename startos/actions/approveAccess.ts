@@ -1,4 +1,4 @@
-import { T } from '@start9labs/start-sdk'
+import { T, z } from '@start9labs/start-sdk'
 import { randomUUID } from 'crypto'
 import { DependentKey, storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
@@ -15,11 +15,19 @@ import {
 
 const { InputSpec, Value, Variants } = sdk
 
-async function accountOptions(effects: T.Effects) {
+const accountPrefill = z.object({
+  account: z.string().trim().toLowerCase().nullish().catch(null),
+})
+
+async function accountOptions(effects: T.Effects, email?: string | null) {
   const keys = (
     (await storeJson.read((s) => s.dependentKeys).once()) ?? []
   ).filter((k) => k.keyId)
-  return (await withDb(effects, listImmichUsers)).map((u) => {
+  const users = await withDb(effects, listImmichUsers)
+  const suggested = email
+    ? users.find((u) => u.email.toLowerCase() === email)
+    : undefined
+  const entries = users.map((u) => {
     const account = u.name ? `${u.name} (${u.email})` : u.email
     const holders = keys.filter((k) => k.userId === u.id).map(requesterName)
     return [
@@ -29,6 +37,7 @@ async function accountOptions(effects: T.Effects) {
         : account,
     ] as const
   })
+  return { values: Object.fromEntries(entries), default: suggested?.id ?? null }
 }
 
 export const approveAccess = sdk.Action.withInput(
@@ -52,10 +61,11 @@ export const approveAccess = sdk.Action.withInput(
     visibility: 'hidden',
   }),
 
-  async ({ caller }) => {
+  async ({ caller, prefill }) => {
     if (caller !== null) {
       throw new Error(i18n('Only the user can approve access'))
     }
+    const email = accountPrefill.safeParse(prefill).data?.account
     return InputSpec.of({
       request: Value.dynamicSelect(async () => {
         const pending = (
@@ -77,6 +87,8 @@ export const approveAccess = sdk.Action.withInput(
           default: null,
         }
       }),
+      // The hint sets a form default, never the account granted access.
+      account: Value.hidden(accountPrefill.shape.account),
       decision: Value.union({
         name: i18n('Decision'),
         description: i18n(
@@ -92,8 +104,7 @@ export const approveAccess = sdk.Action.withInput(
                 description: i18n(
                   'The account whose library the service can access',
                 ),
-                values: Object.fromEntries(await accountOptions(effects)),
-                default: null,
+                ...(await accountOptions(effects, email)),
               })),
             }),
           },

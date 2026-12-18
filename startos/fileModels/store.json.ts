@@ -6,6 +6,8 @@ const dependentKey = z.looseObject({
   keyHash: z.string(),
   permissions: z.array(z.string()),
   label: z.string().nullish(),
+  // A pending request keeps its task owner until withdrawal or approval.
+  taskOwner: z.enum(['immich', 'requester']).default('immich'),
   userId: z.string().nullable(),
   keyId: z.string().nullable(),
 })

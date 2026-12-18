@@ -68,6 +68,7 @@ const dict = {
   'Only a service can request access': 58,
   'Choose at least one permission': 59,
   'This key was already requested': 60,
+  'Withdraw the pending request before changing who raises its approval task': 151,
   '${packageId} is asking to read an Immich account': 61,
   '${packageId} is asking to read and change photos in an Immich account': 78,
 

@@ -1,5 +1,5 @@
 import { z } from '@start9labs/start-sdk'
-import { storeJson } from '../fileModels/store.json'
+import { DependentKey, storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 import {
@@ -12,6 +12,23 @@ import {
 import { approveAccess } from './approveAccess'
 
 const { InputSpec, Value } = sdk
+
+const pendingRequestResult = (requestId: string) =>
+  ({
+    version: '1',
+    title: i18n('Request Access'),
+    message: null,
+    result: {
+      type: 'single',
+      name: i18n('Request'),
+      description: null,
+      value: requestId,
+      masked: false,
+      copyable: false,
+      qr: false,
+      launchable: false,
+    },
+  }) as const
 
 export const requestAccess = sdk.Action.withInput(
   'request-access',
@@ -57,6 +74,8 @@ export const requestAccess = sdk.Action.withInput(
         )
         .nullish(),
     ),
+    // The requester must clear its task when it withdraws the request.
+    noTask: Value.hidden(z.boolean().nullish()),
   }),
 
   async () => null,
@@ -67,6 +86,7 @@ export const requestAccess = sdk.Action.withInput(
       throw new Error(i18n('Choose at least one permission'))
     }
 
+    const taskOwner = input.noTask ? 'requester' : 'immich'
     return withDependentKeyLock(async () => {
       const existing = (
         (await storeJson.read((s) => s.dependentKeys).once()) ?? []
@@ -79,14 +99,23 @@ export const requestAccess = sdk.Action.withInput(
         ) {
           throw new Error(i18n('This key was already requested'))
         }
-        return null
+        if (existing.keyId) return null
+        if (existing.taskOwner !== taskOwner) {
+          throw new Error(
+            i18n(
+              'Withdraw the pending request before changing who raises its approval task',
+            ),
+          )
+        }
+        return pendingRequestResult(accessRequestId(existing))
       }
 
-      const request = {
+      const request: DependentKey = {
         packageId: caller,
         keyHash: input.keyHash,
         permissions: input.permissions,
         label: input.label?.trim() || null,
+        taskOwner,
         userId: null,
         keyId: null,
       }
@@ -99,6 +128,7 @@ export const requestAccess = sdk.Action.withInput(
             dependentKeys: [...s.dependentKeys, request],
           },
       )
+      if (taskOwner === 'requester') return pendingRequestResult(requestId)
       await sdk.action.createOwnTask(effects, approveAccess, 'important', {
         reason: input.permissions.includes('asset.update')
           ? i18n(
@@ -117,7 +147,7 @@ export const requestAccess = sdk.Action.withInput(
         },
       })
 
-      return null
+      return pendingRequestResult(requestId)
     })
   },
 )
