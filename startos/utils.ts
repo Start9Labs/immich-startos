@@ -112,7 +112,7 @@ export function getImmichEnv(
     DB_PASSWORD: postgresEnv.POSTGRES_PASSWORD,
     DB_DATABASE_NAME: postgresEnv.POSTGRES_DB,
     REDIS_HOSTNAME: 'localhost',
-    IMMICH_MACHINE_LEARNING_URL: 'http://localhost:3003',
+    IMMICH_CONFIG_MACHINE_LEARNING_URLS: 'http://localhost:3003',
   }
 }
 

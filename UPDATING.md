@@ -31,7 +31,7 @@ Match that tag (dropping the `@sha256:…` digest).
 
 The tag encodes `<pg-major>-vectorchord<vc>-pgvectors<pgvecto.rs>` — note `pgvectors` is **pgvecto.rs** (the `vectors` extension), a different extension from pgvector (`vector`), which is always present via the `pgvector/pgvector` base image. Newer base-images tags use `-pgvector<v>` because pgvecto.rs was dropped from the image and the pgvector version surfaced in its place.
 
-**A VectorChord version change is a database migration, not a pin refresh.** Do not bump VectorChord across a major (0.x → 1.x) just because a newer tag exists. See [#16](https://github.com/Start9Labs/immich-startos/issues/16).
+**A Postgres major or VectorChord version change is a database migration, not a pin refresh.** From v4.0.0, Immich's compose file pins `19-vectorchord1.5.0`, while Immich still supports Postgres 14 and VectorChord 0.4.3 (`POSTGRES_VERSION_RANGE` and `VECTORCHORD_VERSION_RANGE` in `server/src/constants.ts`). Leave the pin on `14-vectorchord0.4.3-pgvectors0.2.0` until that migration is designed, and confirm on each bump that those ranges still admit it. See [#16](https://github.com/Start9Labs/immich-startos/issues/16).
 
 ### Valkey sidecar
 
