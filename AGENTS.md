@@ -45,4 +45,3 @@ verified, tried, and decided belongs in the commit message and the PR body.
 - **A new folder of originals goes into `ORIGINALS_FOLDERS`**, which drives the mounts and the move alike. Immich's `StorageFolder` enum is the list to check on an upstream bump.
 - **Complete Immich's sign-up before testing anything that needs an admin.** Until the first account exists (web sign-up, or `POST /api/auth/admin-sign-up`), `ensure-api-key` no-ops and both library actions fail.
 - **`request-access`'s `label` is display-only.** The service chooses it, so never use it for the key's name, the request id or ownership: only `caller` identifies the service.
-- **`approve-access`'s `account` only proposes.** A service's task fills it, so it may select an account in the form the user submits and never grants one.

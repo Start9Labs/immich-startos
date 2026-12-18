@@ -136,6 +136,7 @@ export default {
     148: 'recurso de red',
     149: 'Immich no puede guardar fotos y vídeos en un recurso compartido de red: StartOS no le permite establecer las fechas de archivo que registra para cada subida. Elija el almacenamiento propio de Immich u otro volumen compartido.',
     150: '${name}, elegido para sus fotos y vídeos, es un recurso compartido de red, por lo que Immich no está en ejecución. Immich no puede guardar subidas en un recurso compartido de red. Ejecute Establecer ubicación de almacenamiento de fotos y elija otro lugar.',
+    151: 'Retire la solicitud pendiente antes de cambiar quién crea la tarea de aprobación',
   },
   de_DE: {
     0: 'Starte Immich',
@@ -272,6 +273,7 @@ export default {
     148: 'Netzwerkfreigabe',
     149: 'Immich kann Fotos und Videos nicht auf einer Netzwerkfreigabe speichern: StartOS erlaubt dort nicht, die Dateidaten zu setzen, die Immich für jeden Upload speichert. Wählen Sie Immichs eigenen Speicher oder ein anderes geteiltes Volume.',
     150: '${name}, gewählt für Ihre Fotos und Videos, ist eine Netzwerkfreigabe, daher läuft Immich nicht. Immich kann Uploads nicht auf einer Netzwerkfreigabe speichern. Führen Sie Speicherort für Fotos festlegen aus und wählen Sie einen anderen Ort.',
+    151: 'Ziehen Sie die offene Anfrage zurück, bevor Sie ändern, wer die Genehmigungsaufgabe erstellt',
   },
   pl_PL: {
     0: 'Uruchamianie Immich',
@@ -408,6 +410,7 @@ export default {
     148: 'udział sieciowy',
     149: 'Immich nie może przechowywać zdjęć i filmów w udziale sieciowym: StartOS nie pozwala mu ustawić dat plików, które zapisuje dla każdego przesłania. Wybierz własną pamięć Immich lub inny wolumin współdzielony.',
     150: '${name}, wybrany na Twoje zdjęcia i filmy, jest udziałem sieciowym, więc Immich nie działa. Immich nie może przechowywać przesłanych plików w udziale sieciowym. Uruchom Ustaw miejsce przechowywania zdjęć i wybierz inne miejsce.',
+    151: 'Wycofaj oczekujące żądanie, zanim zmienisz, kto tworzy zadanie zatwierdzenia',
   },
   fr_FR: {
     0: "Démarrage d'Immich",
@@ -544,5 +547,6 @@ export default {
     148: 'partage réseau',
     149: 'Immich ne peut pas conserver les photos et vidéos sur un partage réseau : StartOS ne lui permet pas d’y définir les dates de fichier qu’il enregistre pour chaque envoi. Choisissez le stockage propre d’Immich ou un autre volume partagé.',
     150: "${name}, choisi pour vos photos et vidéos, est un partage réseau ; Immich ne fonctionne donc pas. Immich ne peut pas conserver les envois sur un partage réseau. Exécutez Définir l'emplacement de stockage des photos et choisissez un autre endroit.",
+    151: "Retirez la demande en attente avant de changer qui crée la tâche d'approbation",
   },
 } satisfies Record<string, LangDict>
