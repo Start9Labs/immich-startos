@@ -87,6 +87,8 @@ External libraries managed from StartOS can only be sourced from a shared volume
 
 If you turn a source off in Connect Photo Sources while a library still points at it, that library's folders stop existing and Immich rejects them. Your other changes are still saved — the error afterwards names just the libraries that could not be. Either turn the source back on, or remove the stale library's row.
 
+Library exclusions do not support extended glob patterns (extglobs). For example, use `**/{Private,Personal}/**` rather than `**/@(Private|Personal)/**` to exclude either folder name.
+
 Changing a photo's date, location, description or rating only lasts for photos you uploaded to Immich. For a photo in an external library, Immich puts the original values back within seconds, because it cannot save changes next to files that StartOS shares with it read-only. The exception is a shared volume you gave Immich **Read/write** access to.
 
 ### Things StartOS manages for you

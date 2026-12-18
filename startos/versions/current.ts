@@ -8,6 +8,7 @@ export const current = VersionInfo.of({
 **Before updating**
 
 - Update the Immich mobile app first: Immich 4.0.0 no longer accepts connections from v2 mobile apps.
+- Replace extended glob patterns (extglobs) in external library exclusions before updating. The new scanner can import files those patterns used to exclude.
 
 **Features**
 
@@ -30,6 +31,7 @@ export const current = VersionInfo.of({
 **Antes de actualizar**
 
 - Actualice primero la aplicación móvil de Immich: Immich 4.0.0 ya no acepta conexiones de las aplicaciones móviles v2.
+- Sustituya los patrones glob extendidos (extglobs) de las exclusiones de bibliotecas externas antes de actualizar. El nuevo escáner puede importar archivos que antes quedaban excluidos por esos patrones.
 
 **Novedades**
 
@@ -52,6 +54,7 @@ export const current = VersionInfo.of({
 **Vor dem Update**
 
 - Aktualisieren Sie zuerst die Immich-Mobil-App: Immich 4.0.0 nimmt keine Verbindungen von v2-Mobil-Apps mehr an.
+- Ersetzen Sie vor dem Update erweiterte Glob-Muster (Extglobs) in den Ausschlüssen externer Bibliotheken. Der neue Scanner kann Dateien importieren, die diese Muster zuvor ausgeschlossen haben.
 
 **Neuerungen**
 
@@ -74,6 +77,7 @@ export const current = VersionInfo.of({
 **Przed aktualizacją**
 
 - Najpierw zaktualizuj aplikację mobilną Immich: Immich 4.0.0 nie przyjmuje już połączeń z aplikacji mobilnych w wersji v2.
+- Przed aktualizacją zastąp rozszerzone wzorce glob (extglob) w wykluczeniach bibliotek zewnętrznych. Nowy skaner może zaimportować pliki, które te wzorce wcześniej wykluczały.
 
 **Nowości**
 
@@ -96,6 +100,7 @@ export const current = VersionInfo.of({
 **Avant la mise à jour**
 
 - Mettez d'abord à jour l'application mobile Immich : Immich 4.0.0 n'accepte plus les connexions des applications mobiles v2.
+- Remplacez les motifs glob étendus (extglobs) dans les exclusions des bibliothèques externes avant la mise à jour. Le nouveau moteur d'analyse peut importer des fichiers que ces motifs excluaient auparavant.
 
 **Nouveautés**
 
