@@ -1,4 +1,4 @@
-import { T } from '@start9labs/start-sdk'
+import { T, z } from '@start9labs/start-sdk'
 import { randomUUID } from 'crypto'
 import { DependentKey, storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
@@ -77,6 +77,7 @@ export const approveAccess = sdk.Action.withInput(
           default: null,
         }
       }),
+      account: Value.hidden(z.string().nullish()),
       decision: Value.union({
         name: i18n('Decision'),
         description: i18n(
@@ -103,7 +104,19 @@ export const approveAccess = sdk.Action.withInput(
     })
   },
 
-  async () => null,
+  // A task names an account by email; the user submits the form.
+  async ({ effects, prefill, caller }) => {
+    const email = prefill?.account?.trim().toLowerCase()
+    if (caller !== null || !email) return null
+    const user = (await withDb(effects, listImmichUsers)).find(
+      (u) => u.email.toLowerCase() === email,
+    )
+    return user
+      ? {
+          decision: { selection: 'approve' as const, value: { user: user.id } },
+        }
+      : null
+  },
 
   async ({ effects, input, caller }) => {
     if (caller !== null) {
