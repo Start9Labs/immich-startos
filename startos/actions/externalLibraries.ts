@@ -510,7 +510,7 @@ export const externalLibraries = sdk.Action.withInput(
         if (row.id) {
           // Immich fixes a library's owner at creation, so it isn't sent.
           await immichApi(`/libraries/${row.id}`, apiKey, {
-            method: 'PUT',
+            method: 'PATCH',
             body: { name: row.name, importPaths },
           })
           await immichApi(`/libraries/${row.id}/scan`, apiKey, {

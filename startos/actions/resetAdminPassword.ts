@@ -39,7 +39,7 @@ export const resetAdminPassword = sdk.Action.withoutInput(
           'startos-reset-pw',
           async ({ token, adminId }) => {
             await immichApi(`/admin/users/${adminId}`, token, {
-              method: 'PUT',
+              method: 'PATCH',
               body: { password: newPassword },
             })
           },

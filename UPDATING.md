@@ -20,18 +20,16 @@ The pin is `IMMICH_VERSION` near the top of `startos/manifest/index.ts`. It feed
 
 The image `ghcr.io/immich-app/postgres` is built by Immich themselves. The pin lives at `images.postgres.source.dockerTag` in `startos/manifest/index.ts`.
 
-**The source of truth is the `database:` image in Immich's own `docker/docker-compose.yml`, at the release tag we ship — not `base-images/postgres/versions.yaml`.**
+**Read the recommended `database:` image from `docker/docker-compose.yml` at the Immich release we ship, not `base-images/postgres/versions.yaml`.** Set `IMMICH_VERSION` to the `v`-prefixed tag from the manifest.
 
 ```sh
-gh api "repos/immich-app/immich/contents/docker/docker-compose.yml?ref=v${IMMICH_VERSION}" \
+gh api "repos/immich-app/immich/contents/docker/docker-compose.yml?ref=${IMMICH_VERSION}" \
   --jq '.content' | base64 -d | grep 'immich-app/postgres'
 ```
 
-Match that tag (dropping the `@sha256:…` digest).
+In the package's pin, `-pgvectors0.2.0` names **pgvecto.rs** (the `vectors` extension), not pgvector (the `vector` extension). The image includes pgvector through its `pgvector/pgvector` base image.
 
-The tag encodes `<pg-major>-vectorchord<vc>-pgvectors<pgvecto.rs>` — note `pgvectors` is **pgvecto.rs** (the `vectors` extension), a different extension from pgvector (`vector`), which is always present via the `pgvector/pgvector` base image. Newer base-images tags use `-pgvector<v>` because pgvecto.rs was dropped from the image and the pgvector version surfaced in its place.
-
-**A VectorChord version change is a database migration, not a pin refresh.** Do not bump VectorChord across a major (0.x → 1.x) just because a newer tag exists. See [#16](https://github.com/Start9Labs/immich-startos/issues/16).
+**A Postgres major or VectorChord version change is a database migration, not a pin refresh.** From v4.0.0, Immich's compose file pins `19-vectorchord1.5.0`, while Immich still supports Postgres 14 and VectorChord 0.4.3 (`POSTGRES_VERSION_RANGE` and `VECTORCHORD_VERSION_RANGE` in `server/src/constants.ts`). Leave the pin on `14-vectorchord0.4.3-pgvectors0.2.0` until that migration is designed, and confirm on each bump that those ranges still admit it. See [#16](https://github.com/Start9Labs/immich-startos/issues/16).
 
 ### Valkey sidecar
 
@@ -68,3 +66,4 @@ The pin lives at `images.valkey.source.dockerTag` in `startos/manifest/index.ts`
    - `asset.update` still only changes existing assets' details and visibility, through the single and bulk `PUT`/`PATCH /api/assets` routes and asset metadata, as the warning in `startos/actions/approveAccess.ts` says (`server/src/controllers/asset.controller.ts`, `server/src/dtos/asset.dto.ts`). If it grows, widen that warning in every locale.
 
 5. On every Immich version bump, verify that `DERIVED_FILE_EXCLUDES` in `startos/utils.ts` still matches only derivatives, not `.immich` mount markers or `<uuid>-MP.mp4` motion-photo originals (`server/src/cores/storage.core.ts`, `server/src/services/storage.service.ts`). Confirm the Job Queues steps in `instructions.md` still rebuild thumbnails and transcodes when their database records already exist (`server/src/services/media.service.ts`, `server/src/repositories/asset-job.repository.ts`).
+6. Confirm the default `machineLearning.urls` in `server/src/dtos/config.dto.ts` still reaches the bundled ML service. `createCoreSubs` maps the default hostname to loopback without overriding the administrator's URL list. On an upgrade with custom ML URLs, confirm the list survives unchanged and remains editable after restart.

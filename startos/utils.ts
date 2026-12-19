@@ -112,7 +112,6 @@ export function getImmichEnv(
     DB_PASSWORD: postgresEnv.POSTGRES_PASSWORD,
     DB_DATABASE_NAME: postgresEnv.POSTGRES_DB,
     REDIS_HOSTNAME: 'localhost',
-    IMMICH_MACHINE_LEARNING_URL: 'http://localhost:3003',
   }
 }
 
@@ -148,6 +147,20 @@ export async function createCoreSubs(
   effects: T.Effects,
   serverMountsArg: Parameters<typeof sdk.SubContainer.of>[2],
 ) {
+  const serverSub = sdk.SubContainer.of(
+    effects,
+    { imageId: 'immich-server' },
+    serverMountsArg,
+    'immich-server',
+  )
+  const mlHost = 'immich-machine-learning'
+  // The bundled endpoint is the default; admins own the ML URL list.
+  await serverSub.writeFile(
+    '/etc/hosts',
+    `\n127.0.0.1 ${mlHost}\n::1 ${mlHost}\n`,
+    { flag: 'a' },
+  )
+
   return {
     postgresSub: getPostgresSub(effects),
     valkeySub: sdk.SubContainer.of(
@@ -167,12 +180,7 @@ export async function createCoreSubs(
       }),
       'immich-ml',
     ),
-    serverSub: sdk.SubContainer.of(
-      effects,
-      { imageId: 'immich-server' },
-      serverMountsArg,
-      'immich-server',
-    ),
+    serverSub,
   }
 }
 
